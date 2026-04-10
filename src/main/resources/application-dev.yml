@@ -1,0 +1,28 @@
+spring:
+  kafka:
+    bootstrap-servers: localhost:29092  # локальный порт Kafka (PLAINTEXT_HOST listener)
+
+  jpa:
+    properties:
+      hibernate:
+        format_sql: true
+    show-sql: false
+
+  ai:
+    openai:
+      api-key: ${OPENAI_API_KEY:sk-dev-placeholder}
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+    anthropic:
+      api-key: ${ANTHROPIC_API_KEY:sk-ant-dev-placeholder}
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+
+app:
+  tenant:
+    mode: single
+
+logging:
+  level:
+    com.example.aiplatform: DEBUG
+    org.springframework.ai: DEBUG
+    org.flywaydb: INFO
