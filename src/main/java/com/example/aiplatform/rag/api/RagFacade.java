@@ -3,10 +3,13 @@ package com.example.aiplatform.rag.api;
 import com.example.aiplatform.rag.internal.TenantAwareVectorStore;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
+import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.stereotype.Service;
 
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Публичный фасад модуля RAG.
@@ -19,6 +22,19 @@ public class RagFacade {
 
     public RagFacade(TenantAwareVectorStore vectorStore) {
         this.vectorStore = vectorStore;
+    }
+
+    /**
+     * Поиск релевантных документов по базе знаний. Используется в workflow-узле RAG.
+     *
+     * @return конкатенированный текст найденных документов
+     */
+    public String query(UUID knowledgeBaseId, String query, UUID tenantId, int topK) {
+        List<Document> docs = vectorStore.similaritySearch(tenantId, knowledgeBaseId, query, topK);
+        return docs.stream()
+                .map(Document::getText)
+                .filter(text -> text != null && !text.isBlank())
+                .collect(Collectors.joining("\n\n"));
     }
 
     /**

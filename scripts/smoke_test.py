@@ -166,8 +166,51 @@ status, convs = req("GET", "/api/v1/conversations")
 check("GET /conversations -> 200", status == 200)
 check("response is array", isinstance(convs, list))
 
+# ─── Workflows ─────────────────────────────────────────────────────────────────
+print("\n=== Workflows ===")
+wf_definition = {
+    "startNodeId": "delay1",
+    "nodes": [
+        {"id": "delay1", "type": "DELAY", "config": {"milliseconds": 10}},
+        {"id": "merge1", "type": "MERGE", "config": {"keys": ["input"], "outputKey": "result"}}
+    ],
+    "edges": [
+        {"from": "delay1", "to": "merge1"},
+        {"from": "merge1", "to": "__END__"}
+    ]
+}
+status, wf = req("POST", "/api/v1/workflows", {
+    "name": f"Smoke Test WF {RUN_ID}",
+    "description": "automated smoke test",
+    "definition": wf_definition
+})
+check("POST /workflows -> 201", status == 201, wf)
+wf_id = wf.get("id") if status == 201 else None
+
+if wf_id:
+    status, wf_list = req("GET", "/api/v1/workflows")
+    check("GET /workflows -> 200", status == 200)
+    check("workflow in list", any(w["id"] == wf_id for w in wf_list) if isinstance(wf_list, list) else False)
+
+    status, exec_resp = req("POST", f"/api/v1/workflows/{wf_id}/execute", {"input": "smoke test input"})
+    check("POST /workflows/{id}/execute -> 202", status == 202, exec_resp)
+    exec_id = exec_resp.get("id") if status == 202 else None
+
+    if exec_id:
+        import time; time.sleep(2)
+        status, exec_detail = req("GET", f"/api/v1/workflows/executions/{exec_id}")
+        check("GET /workflows/executions/{id} -> 200", status == 200)
+        check("execution COMPLETED", exec_detail.get("status") == "COMPLETED" if status == 200 else False)
+
+    status, execs = req("GET", f"/api/v1/workflows/{wf_id}/executions")
+    check("GET /workflows/{id}/executions -> 200", status == 200)
+
 # ─── Cleanup ───────────────────────────────────────────────────────────────────
 print("\n=== Cleanup ===")
+if wf_id:
+    status, _ = req("DELETE", f"/api/v1/workflows/{wf_id}")
+    check("DELETE /workflows/{id} -> 204", status == 204)
+
 if aid:
     status, _ = req("DELETE", f"/api/v1/agents/{aid}")
     check("DELETE /agents/{id} -> 204", status == 204)

@@ -109,58 +109,58 @@
 
 ### 3.1 Миграции БД
 
-- [ ] `V9__create_workflows.sql` — таблица `workflows` (с полем `definition JSONB`, `version INT`)
-- [ ] `V10__create_workflow_executions.sql` — `workflow_executions` + `workflow_node_logs`
+- [x] `V9__create_workflows.sql` — таблица `workflows` (с полем `definition JSONB`, `version INT`)
+- [x] `V10__create_workflow_executions.sql` — `workflow_executions` + `workflow_node_logs`
 
 ### 3.2 Workflow Definition (модуль `workflow`)
 
-- [ ] Реализовать `WorkflowDefinition` — Java-модель (десериализация из JSON)
-- [ ] Реализовать `Workflow` entity + CRUD API (`/api/v1/workflows`)
-- [ ] Реализовать валидацию JSON-схемы воркфлоу при сохранении
+- [x] Реализовать `WorkflowDefinition` — Java-модель (десериализация из JSON)
+- [x] Реализовать `Workflow` entity + CRUD API (`/api/v1/workflows`)
+- [x] Реализовать валидацию JSON-схемы воркфлоу при сохранении
 
 ### 3.3 Node Factories
 
 Реализовать `NodeFactory` и `NodeAction` для каждого типа узла:
 
 **Детерминированные:**
-- [ ] `HttpCallNodeFactory` — вызов внешнего REST API с шаблонизацией тела (`${var}`)
-- [ ] `TransformNodeFactory` — трансформация через JQ/JSONPath
-- [ ] `ConditionalNodeFactory` — if/else по условию из state
-- [ ] `ValidatorNodeFactory` — валидация по JSON Schema
-- [ ] `KafkaPublishNodeFactory` — публикация события в Kafka
-- [ ] `DatabaseNodeFactory` — SQL-запрос
-- [ ] `MergeNodeFactory` — слияние результатов
-- [ ] `DelayNodeFactory` — задержка/таймер
+- [x] `HttpCallNodeFactory` — вызов внешнего REST API с шаблонизацией тела (`${var}`)
+- [x] `TransformNodeFactory` — трансформация через SpEL
+- [x] `ConditionalNodeFactory` — if/else по условию из state (SpEL)
+- [x] `ValidatorNodeFactory` — валидация полей стейта по правилам
+- [x] `KafkaPublishNodeFactory` — публикация события в Kafka
+- [x] `DatabaseNodeFactory` — SQL-запрос
+- [x] `MergeNodeFactory` — слияние результатов
+- [x] `DelayNodeFactory` — задержка/таймер
 
 **Недетерминированные:**
-- [ ] `LlmNodeFactory` — вызов LLM через `ChatModelRegistry`
-- [ ] `ClassifierNodeFactory` — классификация на категории (`QuestionClassifierNode`)
-- [ ] `RagNodeFactory` — RAG-поиск + генерация через `TenantAwareVectorStore`
-- [ ] `AgentNodeFactory` — вызов вложенного агента
-- [ ] `ToolCallingNodeFactory` — вызов инструмента через LLM
-- [ ] `HumanFeedbackNodeFactory` — приостановка и ожидание ввода
+- [x] `LlmNodeFactory` — вызов LLM через `ChatFacade`
+- [x] `ClassifierNodeFactory` — классификация на категории через LLM
+- [x] `RagNodeFactory` — RAG-поиск через `TenantAwareVectorStore`
+- [x] `AgentNodeFactory` — вызов вложенного агента через `ChatFacade`
+- [x] `ToolCallingNodeFactory` — прямой вызов инструмента через `ToolFacade`
+- [x] `HumanFeedbackNodeFactory` — приостановка и ожидание ввода
 
 ### 3.4 WorkflowEngine
 
-- [ ] Реализовать `WorkflowEngine`:
-  - `buildGraph(WorkflowDefinition, tenantId)` — маппинг JSON → `StateGraph` (Spring AI Alibaba Graph)
-  - `execute(workflowId, input, tenantId)` — запуск с `OverAllState`
-  - Поддержка `CONDITIONAL` рёбер через `WorkflowEdgeAction`
-- [ ] Сохранять `WorkflowExecution` в БД перед запуском (статус `RUNNING`)
-- [ ] Логировать каждый шаг выполнения в `workflow_node_logs`
-- [ ] Сохранять `state_snapshot` в БД после каждого узла (для возобновления)
-- [ ] Обновлять статус: `RUNNING` → `COMPLETED` / `FAILED` / `PAUSED`
+- [x] Реализовать `WorkflowEngine`:
+  - Итеративный обход графа по рёбрам (SpEL-условия)
+  - Асинхронное выполнение через `@Async("workflowExecutor")`
+  - Поддержка `CONDITIONAL` рёбер через SpEL-выражения
+- [x] Сохранять `WorkflowExecution` в БД перед запуском (статус `RUNNING`)
+- [x] Логировать каждый шаг выполнения в `workflow_node_logs`
+- [x] Сохранять `state_snapshot` в БД при паузе (для возобновления)
+- [x] Обновлять статус: `RUNNING` → `COMPLETED` / `FAILED` / `PAUSED`
 
 ### 3.5 Human-in-the-loop
 
-- [ ] `HumanFeedbackNode` при выполнении: сохраняет state snapshot, ставит статус `PAUSED`, возвращает `execution_id`
-- [ ] `POST /api/v1/workflows/executions/{eid}/resume` — принять ввод, восстановить state, продолжить
+- [x] `HumanFeedbackNode` при выполнении: сохраняет state snapshot, ставит статус `PAUSED`, возвращает `execution_id`
+- [x] `POST /api/v1/workflows/executions/{eid}/resume` — принять ввод, восстановить state, продолжить
 
 ### 3.6 Execution API
 
-- [ ] `POST /api/v1/workflows/{id}/execute` — запустить воркфлоу
-- [ ] `GET /api/v1/workflows/{id}/executions` — список запусков
-- [ ] `GET /api/v1/workflows/executions/{eid}` — статус + логи конкретного запуска
+- [x] `POST /api/v1/workflows/{id}/execute` — запустить воркфлоу
+- [x] `GET /api/v1/workflows/{id}/executions` — список запусков
+- [x] `GET /api/v1/workflows/executions/{eid}` — статус + логи конкретного запуска
 
 ---
 
