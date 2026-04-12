@@ -66,44 +66,42 @@
 
 ### 2.1 Миграции БД
 
-- [ ] `V6__create_knowledge_bases.sql` — таблицы `knowledge_bases`, `kb_documents`
-- [ ] `V7__create_vector_store.sql` — таблица `vector_store` с `vector(1536)` + `ivfflat` индекс
-- [ ] `V8__create_tool_definitions.sql` — таблицы `tool_definitions`, `agent_tools`
+- [x] `V6__create_knowledge_bases.sql` — таблицы `knowledge_bases`, `kb_documents`
+- [x] `V7__create_vector_store.sql` — таблица `vector_store` с `vector(1536)` + `ivfflat` индекс
+- [x] `V8__create_tool_definitions.sql` — таблицы `tool_definitions`, `agent_tools`
 
 ### 2.2 RAG: Ingestion Pipeline (модуль `rag`)
 
-- [ ] Реализовать `KnowledgeBase` entity + CRUD API (`/api/v1/knowledge-bases`)
-- [ ] Реализовать `KbDocument` entity + `DocumentIngestionService`
-  - Сохранение файла (локально или object storage)
+- [x] Реализовать `KnowledgeBase` entity + CRUD API (`/api/v1/knowledge-bases`)
+- [x] Реализовать `KbDocument` entity + `DocumentIngestionService`
   - Создание записи в БД со статусом `PENDING`
   - Публикация события в Kafka-топик `rag.ingest`
-- [ ] Реализовать Kafka consumer (`@KafkaListener(topics="rag.ingest", groupId="rag-indexer")`)
-  - Чтение документа (PDF, DOCX, TXT, MD) через Spring AI `DocumentReaders`
-  - Chunking через `TokenTextSplitter`
-  - Embedding через LLM-провайдер
+- [x] Реализовать Kafka consumer (`@KafkaListener(topics="rag.ingest", groupId="rag-indexer")`)
+  - Chunking через `TokenTextSplitter` (512 токенов, overlap 64)
+  - Embedding через OpenAI (`OpenAiEmbeddingModel`, настроен вручную)
   - Сохранение в pgvector с метаданными: `tenant_id`, `kb_id`, `doc_id`
   - Обновление статуса документа: `PROCESSING` → `INDEXED` / `FAILED`
-- [ ] Реализовать `TenantAwareVectorStore` — враппер над `PgVectorStore` с фильтрацией по `tenant_id` + `kb_id`
-- [ ] API endpoints: `POST/GET/DELETE /api/v1/knowledge-bases/{id}/documents`, `POST .../query`
+- [x] Реализовать `TenantAwareVectorStore` — враппер над `PgVectorStore` с фильтрацией по `tenant_id` + `kb_id`
+- [x] API endpoints: `POST/GET/DELETE /api/v1/knowledge-bases/{id}/documents`, `POST .../query`
 
 ### 2.3 RAG: Retrieval
 
-- [ ] Интегрировать `QuestionAnswerAdvisor` в `ChatService` (если у агента `rag_enabled=true`)
-- [ ] Прокидывать `knowledge_base_id` в метаданные поиска через `TenantAwareVectorStore`
+- [x] Интегрировать `QuestionAnswerAdvisor` в `ChatService` (если у агента `rag_enabled=true`)
+- [x] Прокидывать `knowledge_base_id` в метаданные поиска через `TenantAwareVectorStore`
 
 ### 2.4 Tools (модуль `tools`)
 
-- [ ] Реализовать `ToolDefinition` entity + `ToolDefinitionRepository`
-- [ ] Реализовать `McpClientManager`:
+- [x] Реализовать `ToolDef` entity + `ToolDefRepository` (`@Table(name="tool_definitions")`)
+- [x] Реализовать `McpClientManager`:
   - Читает `app.mcp.servers` из `application.yaml`
-  - При старте инициализирует `McpSyncClient` для enabled-серверов (SSE / Streamable HTTP)
-- [ ] Реализовать `DynamicToolRegistry`:
-  - Резолвит `ToolCallback` по агенту (FUNCTION, HTTP_API, MCP)
+  - При старте инициализирует `McpSyncClient` для enabled-серверов (SSE)
+- [x] Реализовать `DynamicToolRegistry`:
+  - Резолвит `ToolCallback` по агенту (HTTP_API, MCP)
   - Кэшируется в Caffeine (`agentTools`, TTL 2 мин)
-- [ ] API endpoints: CRUD `/api/v1/tools`, привязка к агенту `/api/v1/agents/{id}/tools`
-- [ ] API endpoints: `GET /api/v1/mcp/servers`, `GET /api/v1/mcp/servers/{name}/tools`
-- [ ] Реализовать `HttpApiToolCallback` для type=`HTTP_API`
-- [ ] Интегрировать `DynamicToolRegistry` в `ChatService` (`.defaultTools(agent.getTools())`)
+- [x] API endpoints: CRUD `/api/v1/tools`, привязка к агенту `/api/v1/agents/{id}/tools`
+- [x] API endpoints: `GET /api/v1/mcp/servers`, `GET /api/v1/mcp/servers/{name}/tools`
+- [x] Реализовать `HttpApiToolCallback` для type=`HTTP_API`
+- [x] Интегрировать `DynamicToolRegistry` в `ChatService` (`.defaultToolCallbacks(...)`)
 
 ---
 

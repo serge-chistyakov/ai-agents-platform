@@ -22,8 +22,11 @@ spring:
       - org.springframework.ai.model.openai.autoconfigure.OpenAiEmbeddingAutoConfiguration
       # Anthropic
       - org.springframework.ai.model.anthropic.autoconfigure.AnthropicChatAutoConfiguration
-      # PgVector — настраивается вручную в Phase 2 через TenantAwareVectorStore
+      # PgVector — настраивается вручную через VectorStoreConfig (rag.internal)
       - org.springframework.ai.vectorstore.pgvector.autoconfigure.PgVectorStoreAutoConfiguration
+      # MCP Client — настраивается вручную через McpClientManager (tools.internal)
+      - org.springframework.ai.mcp.client.autoconfigure.McpClientAutoConfiguration
+      - org.springframework.ai.mcp.client.autoconfigure.SseHttpClientTransportAutoConfiguration
 
   datasource:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ai_platform}
@@ -55,10 +58,10 @@ spring:
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
     consumer:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      # StringDeserializer + JsonMessageConverter (Spring Modulith) — стандартная связка:
+      # десериализатор отдаёт String, JsonMessageConverter преобразует в тип параметра @KafkaListener
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       auto-offset-reset: earliest
-      properties:
-        spring.json.trusted.packages: "com.example.aiplatform.*"
 
   ai:
     chat:
@@ -93,6 +96,8 @@ app:
     default-name: Default Tenant
   encryption:
     secret: ${APP_ENCRYPTION_SECRET:dev-secret-key-change-in-prod-32c}
+  mcp:
+    servers: []  # Пример: [{name: filesystem, url: "http://localhost:3000/sse", enabled: true}]
 
 springdoc:
   api-docs:

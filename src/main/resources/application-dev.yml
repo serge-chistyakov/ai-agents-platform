@@ -20,6 +20,8 @@ spring:
 app:
   tenant:
     mode: single
+  mcp:
+    servers: []  # добавьте MCP-серверы для локальной разработки при необходимости
 
 logging:
   level:

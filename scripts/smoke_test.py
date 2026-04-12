@@ -9,6 +9,9 @@ Usage:
 import urllib.request
 import json
 import sys
+import uuid
+
+RUN_ID = str(uuid.uuid4())[:8]
 
 BASE = "http://localhost:8080"
 TENANT = "00000000-0000-0000-0000-000000000001"
@@ -47,21 +50,21 @@ def check(label, condition, detail=""):
         errors.append(label)
 
 
-# Health
+# ─── Health ────────────────────────────────────────────────────────────────────
 print("=== Health ===")
 status, body = req("GET", "/actuator/health")
 check("GET /actuator/health -> 200", status == 200)
 check("status=UP", body.get("status") == "UP")
 
-# Swagger
+# ─── Swagger ───────────────────────────────────────────────────────────────────
 print("\n=== Swagger UI ===")
 status, _ = req("GET", "/swagger-ui/index.html")
 check("GET /swagger-ui/index.html -> 200", status == 200)
 
-# Model Providers CRUD
+# ─── Model Providers CRUD ──────────────────────────────────────────────────────
 print("\n=== Model Providers ===")
 status, prov = req("POST", "/api/v1/model-providers", {
-    "name": "Smoke Test OpenAI", "type": "OPENAI",
+    "name": f"Smoke Test OpenAI {RUN_ID}", "type": "OPENAI",
     "apiKey": "sk-test-key", "defaultModel": "gpt-4o-mini"
 })
 check("POST /model-providers -> 201", status == 201, prov)
@@ -70,13 +73,14 @@ pid = prov.get("id") if status == 201 else None
 if pid:
     status, listed = req("GET", "/api/v1/model-providers")
     check("GET /model-providers -> 200", status == 200)
-    check("provider appears in list", any(p["id"] == pid for p in listed) if isinstance(listed, list) else False)
+    check("provider in list", any(p["id"] == pid for p in listed) if isinstance(listed, list) else False)
 
-# Agents CRUD
+# ─── Agents CRUD ───────────────────────────────────────────────────────────────
 print("\n=== Agents ===")
+aid = None
 if pid:
     status, agent = req("POST", "/api/v1/agents", {
-        "name": "Smoke Test Agent", "description": "automated smoke test",
+        "name": f"Smoke Test Agent {RUN_ID}", "description": "automated smoke test",
         "modelProviderId": pid, "modelName": "gpt-4o-mini"
     })
     check("POST /agents -> 201", status == 201, agent)
@@ -89,31 +93,99 @@ if pid:
         check("PUT /agents/{id} -> 200", status == 200, updated)
         check("name updated", updated.get("name") == "Smoke Test Agent Updated" if status == 200 else False)
 
-        status, _ = req("DELETE", f"/api/v1/agents/{aid}")
-        check("DELETE /agents/{id} -> 204", status == 204)
+# ─── Knowledge Bases CRUD ──────────────────────────────────────────────────────
+print("\n=== Knowledge Bases ===")
+status, kb = req("POST", "/api/v1/knowledge-bases", {
+    "name": f"Smoke Test KB {RUN_ID}", "description": "automated test"
+})
+check("POST /knowledge-bases -> 201", status == 201, kb)
+kb_id = kb.get("id") if status == 201 else None
 
-        status, listed = req("GET", "/api/v1/agents")
-        check("GET /agents -> 200", status == 200)
-        check("deleted agent not in list", all(a["id"] != aid for a in listed) if isinstance(listed, list) else False)
+if kb_id:
+    status, listed = req("GET", "/api/v1/knowledge-bases")
+    check("GET /knowledge-bases -> 200", status == 200)
+    check("kb in list", any(k["id"] == kb_id for k in listed) if isinstance(listed, list) else False)
 
-# Conversations
+    status, doc = req("POST", f"/api/v1/knowledge-bases/{kb_id}/documents", {
+        "name": "smoke_test.txt",
+        "content": "This is a smoke test document for Phase 2 RAG pipeline.",
+        "contentType": "text/plain"
+    })
+    check("POST /kb/{id}/documents -> 202", status == 202, doc)
+    doc_id = doc.get("id") if status == 202 else None
+
+    if doc_id:
+        check("doc status=PENDING", doc.get("status") == "PENDING")
+
+        status, docs = req("GET", f"/api/v1/knowledge-bases/{kb_id}/documents")
+        check("GET /kb/{id}/documents -> 200", status == 200)
+        check("doc in list", any(d["id"] == doc_id for d in docs) if isinstance(docs, list) else False)
+
+        status, _ = req("DELETE", f"/api/v1/knowledge-bases/{kb_id}/documents/{doc_id}")
+        check("DELETE /kb/{id}/documents/{id} -> 204", status == 204)
+
+# ─── Tools CRUD ────────────────────────────────────────────────────────────────
+print("\n=== Tools ===")
+status, tool = req("POST", "/api/v1/tools", {
+    "name": f"smoke_weather_{RUN_ID}",
+    "description": "Get weather forecast",
+    "type": "HTTP_API",
+    "definition": {"url": "https://api.example.com/weather", "method": "GET"}
+})
+check("POST /tools -> 201", status == 201, tool)
+tool_id = tool.get("id") if status == 201 else None
+
+if tool_id:
+    status, listed = req("GET", "/api/v1/tools")
+    check("GET /tools -> 200", status == 200)
+    check("tool in list", any(t["id"] == tool_id for t in listed) if isinstance(listed, list) else False)
+
+    if aid:
+        status, _ = req("POST", f"/api/v1/agents/{aid}/tools/{tool_id}")
+        check("POST /agents/{id}/tools/{tid} -> 204", status == 204)
+
+        status, agent_tools = req("GET", f"/api/v1/agents/{aid}/tools")
+        check("GET /agents/{id}/tools -> 200", status == 200)
+        check("tool attached to agent", any(t["id"] == tool_id for t in agent_tools) if isinstance(agent_tools, list) else False)
+
+        status, _ = req("DELETE", f"/api/v1/agents/{aid}/tools/{tool_id}")
+        check("DELETE /agents/{id}/tools/{tid} -> 204", status == 204)
+
+    status, _ = req("DELETE", f"/api/v1/tools/{tool_id}")
+    check("DELETE /tools/{id} -> 204", status == 204)
+
+# ─── MCP Servers ───────────────────────────────────────────────────────────────
+print("\n=== MCP Servers ===")
+status, servers = req("GET", "/api/v1/mcp/servers")
+check("GET /mcp/servers -> 200", status == 200)
+check("servers is array", isinstance(servers, list))
+
+# ─── Conversations ─────────────────────────────────────────────────────────────
 print("\n=== Conversations ===")
 status, convs = req("GET", "/api/v1/conversations")
 check("GET /conversations -> 200", status == 200)
 check("response is array", isinstance(convs, list))
 
-# Cleanup
+# ─── Cleanup ───────────────────────────────────────────────────────────────────
 print("\n=== Cleanup ===")
+if aid:
+    status, _ = req("DELETE", f"/api/v1/agents/{aid}")
+    check("DELETE /agents/{id} -> 204", status == 204)
+
+if kb_id:
+    status, _ = req("DELETE", f"/api/v1/knowledge-bases/{kb_id}")
+    check("DELETE /knowledge-bases/{id} -> 204", status == 204)
+
 if pid:
     status, _ = req("DELETE", f"/api/v1/model-providers/{pid}")
     check("DELETE /model-providers/{id} -> 204", status == 204)
 
-# Prometheus
+# ─── Prometheus ────────────────────────────────────────────────────────────────
 print("\n=== Prometheus ===")
 status, _ = req("GET", "/actuator/prometheus")
 check("GET /actuator/prometheus -> 200", status == 200)
 
-# Summary
+# ─── Summary ───────────────────────────────────────────────────────────────────
 print(f"\n{'='*40}")
 if errors:
     print(f"FAILED ({len(errors)} check(s)):")

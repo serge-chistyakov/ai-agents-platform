@@ -31,10 +31,14 @@ class TenantAwareInterceptor implements HandlerInterceptor {
         String tenantId = TenantContext.getCurrentTenant();
         if (tenantId != null) {
             Connection conn = DataSourceUtils.getConnection(dataSource);
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT set_config('app.current_tenant', ?, true)")) {
-                ps.setString(1, tenantId);
-                ps.execute();
+            try {
+                try (PreparedStatement ps = conn.prepareStatement(
+                        "SELECT set_config('app.current_tenant', ?, false)")) {
+                    ps.setString(1, tenantId);
+                    ps.execute();
+                }
+            } finally {
+                DataSourceUtils.releaseConnection(conn, dataSource);
             }
         }
         return true;
