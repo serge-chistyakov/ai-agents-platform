@@ -168,17 +168,21 @@
 
 ### 4.1 System Prompt Management
 
-- [ ] Реализовать `SystemPrompt` entity + `SystemPromptRepository`
-- [ ] CRUD API с версионированием: при обновлении создаётся новая версия (`version++`), старая остаётся
-- [ ] Переключение активного промпта (поле `is_active`)
+- [x] Реализовать `SystemPrompt` entity + `SystemPromptRepository`
+- [x] CRUD API с версионированием: при обновлении создаётся новая версия (`version++`), старая остаётся
+- [x] Переключение активного промпта (`POST /prompts/{id}/activate`, поле `is_active`)
+- [x] Интеграция с `ChatService`: активный промпт передаётся в `ChatClient.defaultSystem()`
 - [ ] Опциональная интеграция с Nacos для динамических обновлений без редеплоя
 
 ### 4.2 Spring AI Alibaba Admin
 
-- [ ] Подключить `spring-ai-alibaba-admin` как подмодуль или через зависимость
-- [ ] Настроить REST API, к которому Admin подключается
-- [ ] Верифицировать работу визуального редактора воркфлоу
-- [ ] Если Admin недостаточен — реализовать React + React Flow (drag-and-drop редактор)
+- [x] Реализовать встроенную Studio UI (`/studio`) — single-page app на Vanilla JS + Bootstrap + Mermaid.js
+  - Визуальный граф воркфлоу (Mermaid diagram с node типами и conditional edges)
+  - Workflow CRUD + запуск и мониторинг executions + node logs
+  - Управление System Prompts (версии, активация)
+  - Список агентов с их конфигурацией
+- [x] CORS для `/api/**` — внешние инструменты (spring-ai-alibaba-admin, Postman) могут подключаться
+- [ ] Подключить spring-ai-alibaba-admin как отдельное приложение (опционально, требует Node.js сборки)
 
 ### 4.3 Observability
 

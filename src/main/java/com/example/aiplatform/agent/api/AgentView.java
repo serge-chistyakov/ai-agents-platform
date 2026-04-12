@@ -13,6 +13,7 @@ public record AgentView(
         String modelName,
         boolean ragEnabled,
         UUID systemPromptId,
+        String systemPromptContent,
         UUID knowledgeBaseId,
         ChatModel chatModel
 ) {}

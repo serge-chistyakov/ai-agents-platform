@@ -166,6 +166,42 @@ status, convs = req("GET", "/api/v1/conversations")
 check("GET /conversations -> 200", status == 200)
 check("response is array", isinstance(convs, list))
 
+# ─── System Prompts ────────────────────────────────────────────────────────────
+print("\n=== System Prompts ===")
+if aid:
+    status, prompt = req("POST", f"/api/v1/agents/{aid}/prompts", {
+        "name": f"Smoke Test Prompt {RUN_ID}",
+        "content": "You are a smoke test assistant."
+    })
+    check("POST /agents/{id}/prompts -> 201", status == 201, prompt)
+    prompt_id = prompt.get("id") if status == 201 else None
+
+    if prompt_id:
+        status, active = req("GET", f"/api/v1/agents/{aid}/prompts/active")
+        check("GET /agents/{id}/prompts/active -> 200", status == 200)
+        check("active prompt is v1", active.get("version") == 1 if status == 200 else False)
+
+        status, listed = req("GET", f"/api/v1/agents/{aid}/prompts")
+        check("GET /agents/{id}/prompts -> 200", status == 200)
+        check("prompt in list", any(p["id"] == prompt_id for p in listed) if isinstance(listed, list) else False)
+
+        status, v2 = req("PUT", f"/api/v1/agents/{aid}/prompts/{prompt_id}", {
+            "name": f"Smoke Test Prompt v2 {RUN_ID}",
+            "content": "You are a professional smoke test assistant."
+        })
+        check("PUT /agents/{id}/prompts/{id} (new version) -> 201", status == 201, v2)
+        v2_id = v2.get("id") if status == 201 else None
+
+        if v2_id:
+            status, activated = req("POST", f"/api/v1/agents/{aid}/prompts/{v2_id}/activate")
+            check("POST /prompts/{id}/activate -> 200", status == 200)
+            check("active version is 2", activated.get("version") == 2 if status == 200 else False)
+
+# ─── Studio ────────────────────────────────────────────────────────────────────
+print("\n=== Studio UI ===")
+status, _ = req("GET", "/studio.html")
+check("GET /studio.html -> 200", status == 200)
+
 # ─── Workflows ─────────────────────────────────────────────────────────────────
 print("\n=== Workflows ===")
 wf_definition = {

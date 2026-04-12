@@ -125,8 +125,9 @@ public class ChatService {
             builder.defaultToolCallbacks(tools.toArray(new ToolCallback[0]));
         }
 
-        // TODO Phase 4: загрузить системный промпт из SystemPromptService
-        // if (agentView.systemPromptId() != null) { ... }
+        if (agentView.systemPromptContent() != null) {
+            builder.defaultSystem(agentView.systemPromptContent());
+        }
 
         return builder.build();
     }
