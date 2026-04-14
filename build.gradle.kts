@@ -38,8 +38,15 @@ dependencies {
     implementation("org.springframework.modulith:spring-modulith-events-kafka")
     testImplementation("org.springframework.modulith:spring-modulith-starter-test")
 
-    // === Spring AI Alibaba Agent Framework (Graph + ReactAgent) ===
+    // === Spring AI Alibaba: Graph Core (StateGraph, CompiledGraph, NodeAction) ===
+    implementation("com.alibaba.cloud.ai:spring-ai-alibaba-graph-core:${springAiAlibabaVersion}")
+    // === Spring AI Alibaba Agent Framework (ReactAgent, SupervisorAgent, etc.) ===
     implementation("com.alibaba.cloud.ai:spring-ai-alibaba-agent-framework:${springAiAlibabaVersion}")
+    // === Spring AI Alibaba Studio (pre-built chat UI + agent runner endpoints) ===
+    implementation("com.alibaba.cloud.ai:spring-ai-alibaba-studio:${springAiAlibabaVersion}") {
+        // Exclude dashscope transitive dep (version mismatch); we pull it via the BOM
+        exclude(group = "com.alibaba.cloud.ai", module = "spring-ai-alibaba-starter-dashscope")
+    }
 
     // === LLM Providers ===
     implementation("com.alibaba.cloud.ai:spring-ai-alibaba-starter-dashscope:${springAiAlibabaVersion}")
@@ -83,6 +90,11 @@ dependencies {
 
     // === Observability ===
     implementation("io.micrometer:micrometer-registry-prometheus")
+    // Distributed tracing → OTLP (for spring-ai-alibaba-admin / Loongcollector)
+    implementation("io.micrometer:micrometer-tracing-bridge-otel")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp")
+    // Structured JSON logging
+    implementation("net.logstash.logback:logstash-logback-encoder:8.0")
 
     // === API Docs ===
     implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:2.8.6")
@@ -90,10 +102,17 @@ dependencies {
     // === Test ===
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("org.springframework.security:spring-security-test")
-    testImplementation("org.springframework.kafka:spring-kafka-test")
+    testImplementation("org.springframework.kafka:spring-kafka-test") {
+        // Kafka pulls in kafka_2.13 which depends on jackson-module-scala.
+        // The Scala Jackson module is auto-discovered and registered on the Spring ObjectMapper,
+        // causing Hibernate JSONB deserialization to produce Scala maps instead of Java maps.
+        exclude(group = "com.fasterxml.jackson.module", module = "jackson-module-scala_2.13")
+    }
     testImplementation("org.testcontainers:postgresql")
     testImplementation("org.testcontainers:kafka")
     testImplementation("org.testcontainers:junit-jupiter")
+    testImplementation("org.wiremock:wiremock-standalone:3.6.0")
+    testImplementation("org.awaitility:awaitility:4.2.2")
 }
 
 tasks.withType<Test> {

@@ -1,5 +1,6 @@
 package com.example.aiplatform.workflow.internal.node;
 
+import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.example.aiplatform.workflow.internal.definition.NodeDefinition;
 import com.example.aiplatform.workflow.internal.definition.NodeType;
 import org.springframework.expression.ExpressionParser;
@@ -14,10 +15,8 @@ import java.util.UUID;
 
 /**
  * Выполняет SQL-запрос через JdbcTemplate.
- * Конфигурация: query (SQL с именованными плейсхолдерами?),
- *               params (Map<String, String> : paramName -&gt; SpEL-выражение на стейте),
+ * Конфигурация: query (SQL), params (Map&lt;String, String&gt;: paramName → SpEL-выражение),
  *               outputKey (default "dbResult").
- * Результат: List&lt;Map&lt;String,Object&gt;&gt; (queryForList) или число изменённых строк.
  */
 @Component
 class DatabaseNodeFactory implements WorkflowNodeFactory {
@@ -33,7 +32,7 @@ class DatabaseNodeFactory implements WorkflowNodeFactory {
     public NodeType supports() { return NodeType.DATABASE; }
 
     @Override
-    public WorkflowNodeAction create(NodeDefinition def, UUID tenantId) {
+    public NodeAction create(NodeDefinition def, UUID tenantId) {
         String query = def.configString("query");
         String outputKey = def.configString("outputKey", "dbResult");
         @SuppressWarnings("unchecked")
@@ -41,22 +40,20 @@ class DatabaseNodeFactory implements WorkflowNodeFactory {
                 ? (Map<String, String>) def.config().getOrDefault("params", Map.of())
                 : Map.of();
 
-        return (state, ctx) -> {
+        return state -> {
             StandardEvaluationContext evalCtx = new StandardEvaluationContext();
-            evalCtx.setVariable("state", state);
+            evalCtx.setVariable("state", state.data());
 
             Object[] params = paramExpressions.values().stream()
                     .map(expr -> parser.parseExpression(expr).getValue(evalCtx))
                     .toArray();
 
             Object result;
-            String upper = query.trim().toUpperCase();
-            if (upper.startsWith("SELECT")) {
+            if (query.trim().toUpperCase().startsWith("SELECT")) {
                 List<Map<String, Object>> rows = jdbcTemplate.queryForList(query, params);
                 result = rows;
             } else {
-                int updated = jdbcTemplate.update(query, params);
-                result = updated;
+                result = jdbcTemplate.update(query, params);
             }
             return Map.of(outputKey, result);
         };

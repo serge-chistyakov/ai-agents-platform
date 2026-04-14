@@ -1,5 +1,7 @@
 package com.example.aiplatform.rag.internal;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.pgvector.PgVectorStore;
@@ -18,9 +20,11 @@ import java.util.UUID;
 public class TenantAwareVectorStore {
 
     private final PgVectorStore pgVectorStore;
+    private final MeterRegistry meterRegistry;
 
-    public TenantAwareVectorStore(PgVectorStore pgVectorStore) {
+    public TenantAwareVectorStore(PgVectorStore pgVectorStore, MeterRegistry meterRegistry) {
         this.pgVectorStore = pgVectorStore;
+        this.meterRegistry = meterRegistry;
     }
 
     /**
@@ -48,7 +52,14 @@ public class TenantAwareVectorStore {
                 .filterExpression(filter)
                 .topK(topK)
                 .build();
-        return pgVectorStore.similaritySearch(request);
+        Timer.Sample sample = Timer.start(meterRegistry);
+        try {
+            return pgVectorStore.similaritySearch(request);
+        } finally {
+            sample.stop(Timer.builder("rag.retrieval.latency")
+                    .tag("kb_id", kbId.toString())
+                    .register(meterRegistry));
+        }
     }
 
     /**

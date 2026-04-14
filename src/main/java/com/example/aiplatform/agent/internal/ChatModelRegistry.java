@@ -14,6 +14,7 @@ import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
 /**
  * Создаёт и кэширует {@link ChatModel} по конфигурации провайдера и агента.
@@ -27,11 +28,14 @@ public class ChatModelRegistry {
 
     private final ModelProviderRepository providerRepository;
     private final EncryptionService encryption;
+    private final RestClient.Builder restClientBuilder;
 
     public ChatModelRegistry(ModelProviderRepository providerRepository,
-                             EncryptionService encryption) {
+                             EncryptionService encryption,
+                             RestClient.Builder restClientBuilder) {
         this.providerRepository = providerRepository;
         this.encryption = encryption;
+        this.restClientBuilder = restClientBuilder;
     }
 
     @Cacheable(value = "chatModels", key = "#config.cacheKey()")
@@ -60,9 +64,13 @@ public class ChatModelRegistry {
     }
 
     private ChatModel buildOpenAi(String apiKey, String baseUrl, AgentModelConfig config) {
-        OpenAiApi api = (baseUrl != null && !baseUrl.isBlank())
-                ? OpenAiApi.builder().apiKey(apiKey).baseUrl(baseUrl).build()
-                : OpenAiApi.builder().apiKey(apiKey).build();
+        OpenAiApi.Builder apiBuilder = OpenAiApi.builder()
+                .apiKey(apiKey)
+                .restClientBuilder(restClientBuilder.clone());
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            apiBuilder.baseUrl(baseUrl);
+        }
+        OpenAiApi api = apiBuilder.build();
 
         OpenAiChatOptions options = OpenAiChatOptions.builder()
                 .model(config.modelName())

@@ -4,6 +4,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.MDC;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.lang.NonNull;
 import org.springframework.stereotype.Component;
@@ -28,11 +29,14 @@ class SingleTenantFilter extends OncePerRequestFilter {
     protected void doFilterInternal(@NonNull HttpServletRequest request,
                                     @NonNull HttpServletResponse response,
                                     @NonNull FilterChain chain) throws ServletException, IOException {
-        TenantContext.setCurrentTenant(props.getDefaultId().toString());
+        String tenantId = props.getDefaultId().toString();
+        TenantContext.setCurrentTenant(tenantId);
+        MDC.put("tenantId", tenantId);
         try {
             chain.doFilter(request, response);
         } finally {
             TenantContext.clear();
+            MDC.remove("tenantId");
         }
     }
 }

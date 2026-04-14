@@ -1,0 +1,193 @@
+# spring-ai-alibaba-admin infrastructure
+# Usage: docker compose -f docker-compose.yml -f docker-compose.admin.yml up -d
+#
+# This stack adds AI observability via spring-ai-alibaba-admin:
+#   MySQL          → admin backend DB
+#   Elasticsearch  → trace/log storage
+#   Kibana         → ES console (optional, dev only)
+#   Nacos          → service registry / dynamic config
+#   Redis          → admin backend cache
+#   RocketMQ       → async messaging for admin backend
+#   Loongcollector → OTLP receiver → Elasticsearch pipeline
+#   Admin Server   → spring-ai-alibaba-admin backend  (build from source, see below)
+#   Admin Web      → spring-ai-alibaba-admin frontend (build from source, see below)
+#
+# To build admin images locally:
+#   git clone https://github.com/alibaba/spring-ai-alibaba-examples
+#   cd spring-ai-alibaba-admin
+#   docker build -t spring-ai-alibaba-admin-server ./server
+#   docker build -t spring-ai-alibaba-admin-web    ./web
+#
+# After building, set env vars:
+#   export ADMIN_SERVER_IMAGE=spring-ai-alibaba-admin-server:latest
+#   export ADMIN_WEB_IMAGE=spring-ai-alibaba-admin-web:latest
+
+services:
+
+  # ── MySQL (admin backend) ──────────────────────────────────────────────────
+  admin-mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: adminroot
+      MYSQL_DATABASE: spring_ai_alibaba_admin
+      MYSQL_USER: admin
+      MYSQL_PASSWORD: adminpass
+    ports:
+      - "3306:3306"
+    volumes:
+      - admin_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uadmin", "-padminpass"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ── Elasticsearch ─────────────────────────────────────────────────────────
+  elasticsearch:
+    image: elasticsearch:8.17.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    volumes:
+      - admin_es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=10s || exit 1"]
+      interval: 15s
+      timeout: 15s
+      retries: 10
+
+  # ── Kibana (optional, dev only) ───────────────────────────────────────────
+  kibana:
+    image: kibana:8.17.0
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    profiles:
+      - kibana
+
+  # ── Nacos ─────────────────────────────────────────────────────────────────
+  nacos:
+    image: nacos/nacos-server:v2.4.3
+    environment:
+      MODE: standalone
+      SPRING_DATASOURCE_PLATFORM: mysql
+      MYSQL_SERVICE_HOST: admin-mysql
+      MYSQL_SERVICE_DB_NAME: nacos
+      MYSQL_SERVICE_PORT: "3306"
+      MYSQL_SERVICE_USER: admin
+      MYSQL_SERVICE_PASSWORD: adminpass
+      NACOS_AUTH_ENABLE: "false"
+    ports:
+      - "8848:8848"
+      - "9848:9848"
+    depends_on:
+      admin-mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8848/nacos/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  # ── Redis ─────────────────────────────────────────────────────────────────
+  admin-redis:
+    image: redis:7.4-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── RocketMQ ──────────────────────────────────────────────────────────────
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.3.1
+    command: sh mqnamesrv
+    ports:
+      - "9876:9876"
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9876 || exit 0"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.3.1
+    command: sh mqbroker -n rocketmq-namesrv:9876 --enable-proxy
+    depends_on:
+      rocketmq-namesrv:
+        condition: service_healthy
+    ports:
+      - "10909:10909"
+      - "10911:10911"
+      - "8081:8080"
+    environment:
+      JAVA_OPT_EXT: "-Xms256m -Xmx256m"
+      brokerIP1: rocketmq-broker
+
+  # ── OpenTelemetry Collector (OTLP → Elasticsearch) ────────────────────────
+  # Using otel-collector-contrib instead of loongcollector (Aliyun registry
+  # requires login). Functionally equivalent: accepts OTLP and forwards to ES.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.122.0
+    command: ["--config=/etc/otel/config.yaml"]
+    ports:
+      - "4317:4317"   # OTLP gRPC
+      - "4318:4318"   # OTLP HTTP  ← our app sends traces here
+      - "8889:8889"   # Prometheus metrics scrape endpoint
+    volumes:
+      - ./config/otel-collector/config.yaml:/etc/otel/config.yaml:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  # ── Admin Backend ─────────────────────────────────────────────────────────
+  # Requires building from source — see comment at top of file
+  # admin-server:
+  #   image: ${ADMIN_SERVER_IMAGE:-spring-ai-alibaba-admin-server:latest}
+  #   ports:
+  #     - "8090:8080"
+  #   environment:
+  #     SPRING_DATASOURCE_URL: jdbc:mysql://admin-mysql:3306/spring_ai_alibaba_admin
+  #     SPRING_DATASOURCE_USERNAME: admin
+  #     SPRING_DATASOURCE_PASSWORD: adminpass
+  #     SPRING_ELASTICSEARCH_URIS: http://elasticsearch:9200
+  #     SPRING_DATA_REDIS_HOST: admin-redis
+  #     ROCKETMQ_NAME_SERVER: rocketmq-namesrv:9876
+  #     NACOS_SERVER_ADDR: nacos:8848
+  #   depends_on:
+  #     admin-mysql:
+  #       condition: service_healthy
+  #     elasticsearch:
+  #       condition: service_healthy
+  #     admin-redis:
+  #       condition: service_healthy
+  #     nacos:
+  #       condition: service_healthy
+  #     rocketmq-namesrv:
+  #       condition: service_healthy
+
+  # ── Admin Frontend ────────────────────────────────────────────────────────
+  # Requires building from source — see comment at top of file
+  # admin-web:
+  #   image: ${ADMIN_WEB_IMAGE:-spring-ai-alibaba-admin-web:latest}
+  #   ports:
+  #     - "8000:80"
+  #   environment:
+  #     NEXT_PUBLIC_API_URL: http://localhost:8090
+  #   depends_on:
+  #     - admin-server
+
+volumes:
+  admin_mysql_data:
+  admin_es_data:

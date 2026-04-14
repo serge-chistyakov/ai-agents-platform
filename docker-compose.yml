@@ -54,6 +54,8 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       APP_TENANT_MODE: single
       APP_ENCRYPTION_SECRET: dev-secret-key-change-in-prod-32c
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}   # set to http://loongcollector:4318 when using docker-compose.admin.yml
+      OTEL_SAMPLING_PROBABILITY: ${OTEL_SAMPLING_PROBABILITY:-0.1}
     ports:
       - "8080:8080"
 

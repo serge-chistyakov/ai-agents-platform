@@ -64,4 +64,12 @@ public class WorkflowController {
         UUID tenantId = UUID.fromString(TenantContextApi.getCurrentTenant());
         workflowService.deleteWorkflow(id, tenantId);
     }
+
+    @GetMapping("/{id}/diagram")
+    @Operation(summary = "Получить Mermaid-диаграмму воркфлоу, сгенерированную из StateGraph")
+    public java.util.Map<String, String> diagram(@PathVariable UUID id) {
+        UUID tenantId = UUID.fromString(TenantContextApi.getCurrentTenant());
+        String content = workflowService.getMermaidDiagram(id, tenantId);
+        return java.util.Map.of("content", content);
+    }
 }

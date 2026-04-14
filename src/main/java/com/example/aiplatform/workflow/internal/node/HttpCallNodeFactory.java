@@ -1,5 +1,6 @@
 package com.example.aiplatform.workflow.internal.node;
 
+import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.example.aiplatform.workflow.internal.definition.NodeDefinition;
 import com.example.aiplatform.workflow.internal.definition.NodeType;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,15 +31,16 @@ class HttpCallNodeFactory implements WorkflowNodeFactory {
     public NodeType supports() { return NodeType.HTTP_CALL; }
 
     @Override
-    public WorkflowNodeAction create(NodeDefinition def, UUID tenantId) {
+    public NodeAction create(NodeDefinition def, UUID tenantId) {
         String url = def.configString("url");
         String method = def.configString("method", "GET").toUpperCase();
         String bodyTemplate = def.configString("body");
         String outputKey = def.configString("outputKey", "httpResponse");
 
-        return (state, ctx) -> {
-            String resolvedUrl = interpolate(url, state);
-            String resolvedBody = bodyTemplate != null ? interpolate(bodyTemplate, state) : null;
+        return state -> {
+            Map<String, Object> data = state.data();
+            String resolvedUrl = interpolate(url, data);
+            String resolvedBody = bodyTemplate != null ? interpolate(bodyTemplate, data) : null;
 
             RestClient.RequestBodySpec spec = restClient
                     .method(HttpMethod.valueOf(method))
@@ -65,12 +67,10 @@ class HttpCallNodeFactory implements WorkflowNodeFactory {
             } catch (Exception e) {
                 parsed = responseBody;
             }
-
             return Map.of(outputKey, parsed != null ? parsed : "");
         };
     }
 
-    /** Заменяет ${key} в шаблоне значениями из стейта. */
     private String interpolate(String template, Map<String, Object> state) {
         if (template == null) return null;
         String result = template;

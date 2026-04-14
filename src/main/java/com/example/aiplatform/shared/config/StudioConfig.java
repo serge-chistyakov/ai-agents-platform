@@ -17,10 +17,12 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class StudioConfig implements WebMvcConfigurer {
 
-    /** Перенаправляет /studio на /studio.html (статический ресурс). */
+    /** Перенаправляет /studio → /studio.html и /chatui → /chatui/index.html. */
     @Override
     public void addViewControllers(ViewControllerRegistry registry) {
         registry.addRedirectViewController("/studio", "/studio.html");
+        registry.addRedirectViewController("/chatui", "/chatui/index.html");
+        registry.addRedirectViewController("/chatui/", "/chatui/index.html");
     }
 
     /** Явно регистрируем /static/** на случай нестандартных конфигураций. */

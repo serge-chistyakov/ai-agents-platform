@@ -1,5 +1,6 @@
 package com.example.aiplatform.workflow.internal.node;
 
+import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.example.aiplatform.rag.api.RagFacade;
 import com.example.aiplatform.workflow.internal.definition.NodeDefinition;
 import com.example.aiplatform.workflow.internal.definition.NodeType;
@@ -26,7 +27,7 @@ class RagNodeFactory implements WorkflowNodeFactory {
     public NodeType supports() { return NodeType.RAG; }
 
     @Override
-    public WorkflowNodeAction create(NodeDefinition def, UUID tenantId) {
+    public NodeAction create(NodeDefinition def, UUID tenantId) {
         UUID knowledgeBaseId = UUID.fromString(def.configString("knowledgeBaseId"));
         String queryKey = def.configString("queryKey", "input");
         String outputKey = def.configString("outputKey", "context");
@@ -34,8 +35,8 @@ class RagNodeFactory implements WorkflowNodeFactory {
                 ? ((Number) def.config().getOrDefault("topK", 5)).intValue()
                 : 5;
 
-        return (state, ctx) -> {
-            String query = state.getOrDefault(queryKey, "").toString();
+        return state -> {
+            String query = state.data().getOrDefault(queryKey, "").toString();
             String context = ragFacade.query(knowledgeBaseId, query, tenantId, topK);
             return Map.of(outputKey, context);
         };

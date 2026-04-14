@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.UUID;
 
-@RestController
+@RestController("platformAgentController")
 @RequestMapping("/api/v1/agents")
 @Tag(name = "Agents", description = "Управление агентами")
 public class AgentController {

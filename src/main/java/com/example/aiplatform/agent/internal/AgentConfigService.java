@@ -33,6 +33,11 @@ public class AgentConfigService {
         return agentRepository.findAllByTenantIdAndIsActiveTrue(tenantId);
     }
 
+    public Agent findByName(String name, UUID tenantId) {
+        return agentRepository.findByNameAndTenantIdAndIsActiveTrue(name, tenantId)
+                .orElseThrow(() -> ApiException.notFound("Agent not found: " + name));
+    }
+
     @Transactional
     public Agent createAgent(UUID tenantId, String name, String description,
                              AgentType type, ModelProvider provider, String modelName) {

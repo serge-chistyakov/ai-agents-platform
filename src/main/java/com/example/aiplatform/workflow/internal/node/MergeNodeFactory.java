@@ -1,5 +1,6 @@
 package com.example.aiplatform.workflow.internal.node;
 
+import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.example.aiplatform.workflow.internal.definition.NodeDefinition;
 import com.example.aiplatform.workflow.internal.definition.NodeType;
 import org.springframework.stereotype.Component;
@@ -20,7 +21,7 @@ class MergeNodeFactory implements WorkflowNodeFactory {
     public NodeType supports() { return NodeType.MERGE; }
 
     @Override
-    public WorkflowNodeAction create(NodeDefinition def, UUID tenantId) {
+    public NodeAction create(NodeDefinition def, UUID tenantId) {
         @SuppressWarnings("unchecked")
         List<String> keys = def.config() != null
                 ? (List<String>) def.config().getOrDefault("keys", List.of())
@@ -28,9 +29,10 @@ class MergeNodeFactory implements WorkflowNodeFactory {
         String outputKey = def.configString("outputKey", "merged");
         String separator = def.configString("separator", "\n\n");
 
-        return (state, ctx) -> {
+        return state -> {
+            Map<String, Object> data = state.data();
             String merged = keys.stream()
-                    .map(k -> state.getOrDefault(k, "").toString())
+                    .map(k -> data.getOrDefault(k, "").toString())
                     .filter(v -> !v.isBlank())
                     .collect(Collectors.joining(separator));
             return Map.of(outputKey, merged);

@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.client.RestClient;
 
 /**
  * Ручная конфигурация PgVectorStore и EmbeddingModel.
@@ -19,10 +20,12 @@ class VectorStoreConfig {
     @Bean
     EmbeddingModel embeddingModel(
             @Value("${spring.ai.openai.api-key:sk-dev-placeholder}") String apiKey,
-            @Value("${spring.ai.openai.base-url:https://api.openai.com}") String baseUrl) {
+            @Value("${spring.ai.openai.base-url:https://api.openai.com}") String baseUrl,
+            RestClient.Builder restClientBuilder) {
         OpenAiApi api = OpenAiApi.builder()
                 .apiKey(apiKey)
                 .baseUrl(baseUrl)
+                .restClientBuilder(restClientBuilder)
                 .build();
         return new OpenAiEmbeddingModel(api);
     }

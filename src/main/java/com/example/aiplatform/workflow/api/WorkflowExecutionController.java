@@ -36,7 +36,7 @@ public class WorkflowExecutionController {
 
         Map<String, Object> input = new HashMap<>();
         if (req != null) {
-            if (req.input() != null) input.put("input", req.input());
+            if (req.input() != null) input.putAll(req.input());
             if (req.variables() != null) input.putAll(req.variables());
         }
 

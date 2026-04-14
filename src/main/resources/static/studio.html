@@ -6,6 +6,7 @@
 <title>AI Agent Platform — Studio</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/drawflow/dist/drawflow.min.css">
 <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
 <style>
   body { background:#f8f9fa; }
@@ -31,12 +32,59 @@
   .node-TRANSFORM,.node-VALIDATOR { background:#f0fdf4; color:#14532d; }
   .node-KAFKA_PUBLISH,.node-DATABASE { background:#f5f3ff; color:#4c1d95; }
   .node-AGENT,.node-TOOL_CALLING { background:#fdf2f8; color:#831843; }
+  .node-__END__                { background:#e2e8f0; color:#334155; }
   pre.def-json { background:#f8f9fa; border-radius:6px; font-size:.8rem; max-height:220px; overflow:auto; }
   .execution-row td { font-size:.85rem; vertical-align:middle; }
   .spinner-sm { width:1.2rem; height:1.2rem; }
   #toast-container { position:fixed; bottom:1.5rem; right:1.5rem; z-index:9999; }
   .tab-content { padding-top:1.2rem; }
   textarea.form-control { font-family: monospace; font-size:.82rem; }
+
+  /* ── Visual Editor ─────────────────────────────────────────────── */
+  #ve-palette {
+    width:156px; background:#1e2130; overflow-y:auto; flex-shrink:0;
+    padding:.5rem .4rem; border-right:1px solid #111;
+  }
+  .ve-palette-label {
+    font-size:.62rem; letter-spacing:.08em; text-transform:uppercase;
+    color:#6b7491; padding:.5rem .4rem .2rem;
+  }
+  .ve-palette-item {
+    display:flex; align-items:center; gap:.35rem;
+    padding:.28rem .5rem; border-radius:5px; font-size:.72rem; font-weight:600;
+    cursor:grab; margin-bottom:2px; user-select:none;
+  }
+  .ve-palette-item:active { cursor:grabbing; }
+  .ve-palette-item span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #ve-canvas-wrapper { flex:1; position:relative; overflow:hidden; }
+  #ve-drawflow { width:100%; height:100%; }
+  /* Drawflow node body */
+  .df-node-body { padding:.3rem .5rem; min-width:110px; }
+  .df-node-id { font-weight:700; font-size:.78rem; margin-bottom:.1rem; }
+  .df-node-type { font-size:.65rem; opacity:.8; }
+  /* Override drawflow default node colours with our palette */
+  .drawflow-node.node-DELAY .box,    .drawflow-node.node-MERGE .box
+    { background:#e0f2fe !important; border-color:#7dd3fc !important; }
+  .drawflow-node.node-LLM .box,      .drawflow-node.node-CLASSIFIER .box
+    { background:#fef3c7 !important; border-color:#fcd34d !important; }
+  .drawflow-node.node-HTTP_CALL .box { background:#dcfce7 !important; border-color:#86efac !important; }
+  .drawflow-node.node-HUMAN_FEEDBACK .box { background:#fce7f3 !important; border-color:#f9a8d4 !important; }
+  .drawflow-node.node-RAG .box       { background:#ede9fe !important; border-color:#c4b5fd !important; }
+  .drawflow-node.node-CONDITION .box { background:#fff7ed !important; border-color:#fdba74 !important; }
+  .drawflow-node.node-TRANSFORM .box,.drawflow-node.node-VALIDATOR .box
+    { background:#f0fdf4 !important; border-color:#86efac !important; }
+  .drawflow-node.node-KAFKA_PUBLISH .box,.drawflow-node.node-DATABASE .box
+    { background:#f5f3ff !important; border-color:#c4b5fd !important; }
+  .drawflow-node.node-AGENT .box,.drawflow-node.node-TOOL_CALLING .box
+    { background:#fdf2f8 !important; border-color:#f0abfc !important; }
+  .drawflow-node.node-__END__ .box   { background:#e2e8f0 !important; border-color:#94a3b8 !important; }
+  /* Config panel */
+  #ve-config {
+    width:272px; background:#f8f9fa; border-left:1px solid #dee2e6;
+    overflow-y:auto; padding:.9rem; flex-shrink:0;
+  }
+  #ve-config label { font-size:.78rem; }
+  #ve-config .form-control { font-size:.78rem; }
 </style>
 </head>
 <body>
@@ -61,7 +109,7 @@
 
   <!-- Main content -->
   <div class="content">
-    <!-- ─── WORKFLOWS ────────────────────��───────────────── -->
+    <!-- ─── WORKFLOWS ──────────────────────────────────────────── -->
     <div id="section-workflows">
       <div class="d-flex justify-content-between align-items-center mb-3">
         <h5 class="mb-0"><i class="bi bi-diagram-3 me-2"></i>Workflows</h5>
@@ -80,8 +128,11 @@
               <button class="btn btn-sm btn-outline-success" onclick="executeWorkflow()">
                 <i class="bi bi-play-fill me-1"></i>Execute
               </button>
+              <button class="btn btn-sm btn-outline-primary" onclick="openVisualEditor()">
+                <i class="bi bi-diagram-3 me-1"></i>Visual
+              </button>
               <button class="btn btn-sm btn-outline-secondary" onclick="editWorkflow()">
-                <i class="bi bi-pencil me-1"></i>Edit
+                <i class="bi bi-pencil me-1"></i>Edit JSON
               </button>
               <button class="btn btn-sm btn-outline-danger" onclick="deleteWorkflow()">
                 <i class="bi bi-trash me-1"></i>Delete
@@ -115,7 +166,7 @@
       </div>
     </div>
 
-    <!-- ─── AGENTS ──────────────────────���────────────────── -->
+    <!-- ─── AGENTS ─────────────────────────────────────────────── -->
     <div id="section-agents" class="d-none">
       <h5 class="mb-3"><i class="bi bi-robot me-2"></i>Agents</h5>
       <div class="table-responsive">
@@ -126,7 +177,7 @@
       </div>
     </div>
 
-    <!-- ─── SYSTEM PROMPTS ───────────────────────────────── -->
+    <!-- ─── SYSTEM PROMPTS ─────────────────────────────────────── -->
     <div id="section-prompts" class="d-none">
       <div class="d-flex justify-content-between align-items-center mb-3">
         <h5 class="mb-0"><i class="bi bi-chat-square-text me-2"></i>System Prompts</h5>
@@ -165,7 +216,7 @@
       </div>
     </div>
 
-    <!-- ─── EXECUTIONS ───────────────────────────────────── -->
+    <!-- ─── EXECUTIONS ─────────────────────────────────────────── -->
     <div id="section-executions" class="d-none">
       <h5 class="mb-3"><i class="bi bi-play-circle me-2"></i>Recent Executions</h5>
       <div id="exec-detail-banner" class="alert alert-info d-none">
@@ -180,9 +231,9 @@
   </div><!-- /content -->
 </div>
 
-<!-- ─── Modals ──────────────────��───────────────────────── -->
+<!-- ─── Modals ────────────────────────────────────────────────── -->
 
-<!-- New / Edit Workflow -->
+<!-- New / Edit Workflow (JSON) -->
 <div class="modal fade" id="wfModal" tabindex="-1">
   <div class="modal-dialog modal-lg">
     <div class="modal-content">
@@ -275,16 +326,103 @@
   </div>
 </div>
 
+<!-- ─── Visual Workflow Editor (full-screen) ─────────────────── -->
+<div class="modal fade" id="visualEditorModal" tabindex="-1">
+  <div class="modal-dialog modal-fullscreen">
+    <div class="modal-content" style="overflow:hidden">
+      <!-- Header -->
+      <div class="modal-header py-2 border-bottom">
+        <h6 class="modal-title mb-0">
+          <i class="bi bi-diagram-3 me-2 text-primary"></i>
+          Visual Editor — <span id="ve-wf-name" class="text-muted fw-normal"></span>
+        </h6>
+        <div class="d-flex gap-2 ms-auto me-3">
+          <button class="btn btn-sm btn-outline-secondary" id="ve-json-toggle-btn" onclick="toggleVeJsonView()">
+            <i class="bi bi-code-slash me-1"></i>JSON
+          </button>
+          <button class="btn btn-sm btn-primary" onclick="saveVisualWorkflow()">
+            <i class="bi bi-save me-1"></i>Save
+          </button>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+
+      <!-- Body: palette | canvas | config -->
+      <div class="d-flex" style="height:calc(100vh - 57px); position:relative; overflow:hidden">
+
+        <!-- Node Palette -->
+        <div id="ve-palette"></div>
+
+        <!-- Drawflow Canvas -->
+        <div id="ve-canvas-wrapper"
+             ondragover="event.preventDefault()"
+             ondrop="veDrop(event)">
+          <div id="ve-drawflow"></div>
+        </div>
+
+        <!-- Config Panel -->
+        <div id="ve-config">
+          <p class="text-muted small mb-0" id="ve-config-placeholder">
+            <i class="bi bi-arrow-left me-1"></i>Drag nodes from the palette.<br>
+            Click a node to configure it.
+          </p>
+          <div id="ve-config-form" class="d-none">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="fw-semibold small" id="ve-config-type-label"></span>
+              <button class="btn btn-sm btn-outline-danger p-0 px-1" style="font-size:.7rem" onclick="deleteSelectedNode()">
+                <i class="bi bi-trash"></i>
+              </button>
+            </div>
+            <div class="mb-2">
+              <label class="form-label mb-1">Node ID</label>
+              <input class="form-control form-control-sm" id="ve-node-id" placeholder="my-node">
+            </div>
+            <div class="mb-2">
+              <label class="form-label mb-1">Config <span class="text-muted fw-normal">(JSON)</span></label>
+              <textarea class="form-control" id="ve-node-config" rows="9"></textarea>
+            </div>
+            <div class="mb-3">
+              <label class="form-label mb-1">
+                Edge Conditions
+                <span class="text-muted fw-normal" style="font-size:.7rem">(JSON: {"targetId":"SpEL"})</span>
+              </label>
+              <textarea class="form-control" id="ve-node-conditions" rows="4">{}</textarea>
+            </div>
+            <button class="btn btn-sm btn-primary w-100" onclick="applyNodeConfig()">
+              <i class="bi bi-check2 me-1"></i>Apply
+            </button>
+          </div>
+        </div>
+
+        <!-- JSON overlay (absolute, covers canvas + config) -->
+        <div id="ve-json-overlay" style="display:none; position:absolute; top:0; left:156px; right:0; bottom:0;
+             background:#fff; z-index:20; flex-direction:column; padding:1rem; gap:.5rem">
+          <div class="d-flex justify-content-between align-items-center">
+            <span class="fw-semibold small text-muted">Workflow Definition JSON — edit freely, then click "Visual" to sync</span>
+            <button class="btn btn-sm btn-outline-primary" onclick="toggleVeJsonView()">
+              <i class="bi bi-diagram-3 me-1"></i>Back to Visual
+            </button>
+          </div>
+          <textarea class="form-control flex-grow-1" id="ve-json-textarea"
+                    style="font-family:monospace; font-size:.82rem; resize:none; flex:1"></textarea>
+        </div>
+
+      </div><!-- /body flex -->
+    </div>
+  </div>
+</div>
+
 <!-- Toast container -->
 <div id="toast-container"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/drawflow/dist/drawflow.min.js"></script>
 <script>
-// ─── Config ────────────────���──────────────────────────��──────────────────────
+// ─── Config ──────────────────────────────────────────────────────────────────
 const TENANT = '00000000-0000-0000-0000-000000000001';
 const BASE = '';
 
-// ─── State ─────────────────────────────────────────────────────────��─────────
+// ─── State ───────────────────────────────────────────────────────────────────
 let workflows = [], agents = [], selectedWorkflow = null, selectedPromptAgent = null;
 
 // ─── Utility ─────────────────────────────────────────────────────────────────
@@ -334,7 +472,7 @@ function fmtDuration(start, end) {
   return ((new Date(end) - new Date(start)) / 1000).toFixed(1) + 's';
 }
 
-// ─── Workflows ─────────────────────────────────────────────────���─────────────
+// ─── Workflows ───────────────────────────────────────────────────────────────
 async function loadWorkflows() {
   const r = await api('GET', '/api/v1/workflows');
   workflows = r.ok ? r.data : [];
@@ -371,29 +509,25 @@ async function selectWorkflow(id) {
   document.getElementById('workflow-detail').classList.remove('d-none');
   document.getElementById('wf-detail-name').textContent = selectedWorkflow.name;
   document.getElementById('wf-json-content').textContent = JSON.stringify(selectedWorkflow.definition, null, 2);
-  renderMermaidGraph(selectedWorkflow.definition);
+  renderMermaidGraph(id);
   loadWorkflowRuns(id);
 }
 
-function renderMermaidGraph(def) {
+async function renderMermaidGraph(workflowId) {
   const container = document.getElementById('mermaid-container');
-  if (!def || !def.nodes) { container.innerHTML = '<div class="text-muted small">No graph defined</div>'; return; }
-  const lines = ['graph TD'];
-  const icons = { LLM:'🤖', CLASSIFIER:'🏷', RAG:'📚', AGENT:'🤖', TOOL_CALLING:'🔧',
-    HTTP_CALL:'🌐', TRANSFORM:'🔄', CONDITION:'❓', VALIDATOR:'✅', KAFKA_PUBLISH:'📨',
-    DATABASE:'🗄', MERGE:'🔀', DELAY:'⏱', HUMAN_FEEDBACK:'👤' };
-  def.nodes.forEach(n => {
-    const icon = icons[n.type] || '';
-    lines.push(`  ${n.id}["${icon} ${n.id}<br/><small>${n.type}</small>"]`);
-  });
-  (def.edges||[]).forEach(e => {
-    const label = e.condition ? `|${e.condition.substring(0,20)}|` : '';
-    const to = e.to === '__END__' ? 'END((END))' : e.to;
-    lines.push(`  ${e.from} -->${label} ${to}`);
-  });
-  const id = 'mg_' + Date.now();
-  container.innerHTML = `<div class="mermaid" id="${id}">${lines.join('\n')}</div>`;
-  try { mermaid.run({ nodes: [document.getElementById(id)] }); } catch(e) {
+  container.innerHTML = '<div class="text-muted small p-3">Loading diagram…</div>';
+  try {
+    const r = await api('GET', `/api/v1/workflows/${workflowId}/diagram`);
+    if (!r.ok || !r.data || !r.data.content) {
+      container.innerHTML = '<div class="text-muted small p-3">No diagram available</div>';
+      return;
+    }
+    const id = 'mg_' + Date.now();
+    container.innerHTML = `<div class="mermaid" id="${id}">${r.data.content}</div>`;
+    try { await mermaid.run({ nodes: [document.getElementById(id)] }); } catch(e) {
+      container.innerHTML = `<pre class="text-danger small p-3">${e.message}</pre>`;
+    }
+  } catch(e) {
     container.innerHTML = `<pre class="text-danger small p-3">${e.message}</pre>`;
   }
 }
@@ -578,7 +712,7 @@ async function savePrompt() {
   loadPromptsForAgent();
 }
 
-// ─── Executions ────────────────────────────────────────────────��─────────────
+// ─── Executions ──────────────────────────────────────────────────────────────
 async function loadAllExecutions() {
   const wfR = await api('GET', '/api/v1/workflows');
   const allWfs = wfR.ok ? wfR.data : [];
@@ -626,9 +760,370 @@ function escHtml(str) {
   return (str||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
-// ─── Init ────────────────────────────────���───────────────────────────────────
+// ─── Init ─────────────────────────────────────────────────────────────────────
 mermaid.initialize({ startOnLoad: false, theme: 'default', securityLevel: 'loose' });
 loadWorkflows();
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// VISUAL EDITOR
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const NODE_META = {
+  // Control
+  DELAY:          { icon:'⏱', group:'Control' },
+  MERGE:          { icon:'🔀', group:'Control' },
+  CONDITION:      { icon:'❓', group:'Control' },
+  __END__:        { icon:'🏁', group:'Control' },
+  // Data
+  TRANSFORM:      { icon:'🔄', group:'Data' },
+  VALIDATOR:      { icon:'✅', group:'Data' },
+  HTTP_CALL:      { icon:'🌐', group:'Data' },
+  DATABASE:       { icon:'🗄', group:'Data' },
+  KAFKA_PUBLISH:  { icon:'📨', group:'Data' },
+  // AI
+  LLM:            { icon:'🤖', group:'AI' },
+  CLASSIFIER:     { icon:'🏷', group:'AI' },
+  RAG:            { icon:'📚', group:'AI' },
+  AGENT:          { icon:'🤝', group:'AI' },
+  TOOL_CALLING:   { icon:'🔧', group:'AI' },
+  HUMAN_FEEDBACK: { icon:'👤', group:'AI' },
+};
+
+const NODE_DEFAULTS = {
+  DELAY:          { milliseconds: 100 },
+  MERGE:          { keys: ['input'], outputKey: 'result' },
+  CONDITION:      { expression: "#state['key'] == 'value'", outputKey: 'condResult' },
+  TRANSFORM:      { expressions: { result: "#state['input']" } },
+  VALIDATOR:      { rules: { input: 'required' } },
+  HTTP_CALL:      { url: 'https://api.example.com/endpoint', method: 'GET' },
+  DATABASE:       { sql: 'SELECT * FROM table WHERE id = 1', outputKey: 'rows' },
+  KAFKA_PUBLISH:  { topic: 'my-topic', messageKey: 'key' },
+  LLM:            { agentId: '', promptTemplate: '${input}', outputKey: 'llmResult' },
+  CLASSIFIER:     { agentId: '', categories: ['yes', 'no'], outputKey: 'category' },
+  RAG:            { knowledgeBaseId: '', queryKey: 'input', outputKey: 'ragResult', topK: 5 },
+  AGENT:          { agentId: '', messageKey: 'input', outputKey: 'agentResult' },
+  TOOL_CALLING:   { agentId: '', toolName: '', inputKey: 'input', outputKey: 'toolResult' },
+  HUMAN_FEEDBACK: { promptTemplate: 'Please review: ${input}', outputKey: 'humanInput' },
+  __END__:        {},
+};
+
+let dfEditor = null;
+let selectedDfNodeId = null;
+let veWorkflow = null;
+let veJsonMode = false;
+
+// ── Setup modal lifecycle ────────────────────────────────────────────────────
+document.getElementById('visualEditorModal').addEventListener('shown.bs.modal', () => {
+  initDrawflow();
+  if (veWorkflow?.definition) {
+    workflowDefToDf(veWorkflow.definition);
+  }
+});
+
+document.getElementById('visualEditorModal').addEventListener('hidden.bs.modal', () => {
+  dfEditor = null;
+  selectedDfNodeId = null;
+  veJsonMode = false;
+  document.getElementById('ve-json-overlay').style.display = 'none';
+  document.getElementById('ve-json-toggle-btn').innerHTML = '<i class="bi bi-code-slash me-1"></i>JSON';
+});
+
+// ── Open Visual Editor ───────────────────────────────────────────────────────
+function openVisualEditor() {
+  veWorkflow = selectedWorkflow;
+  if (!veWorkflow) { toast('Select a workflow first', 'warning'); return; }
+  document.getElementById('ve-wf-name').textContent = veWorkflow.name;
+  new bootstrap.Modal(document.getElementById('visualEditorModal')).show();
+}
+
+// ── Init Drawflow ────────────────────────────────────────────────────────────
+function initDrawflow() {
+  const container = document.getElementById('ve-drawflow');
+  container.innerHTML = '';
+  dfEditor = new Drawflow(container);
+  dfEditor.start();
+  dfEditor.editor_mode = 'edit';
+
+  dfEditor.on('nodeSelected', id => {
+    selectedDfNodeId = id;
+    renderConfigPanel(id);
+  });
+  dfEditor.on('nodeUnselected', () => {
+    selectedDfNodeId = null;
+    document.getElementById('ve-config-placeholder').classList.remove('d-none');
+    document.getElementById('ve-config-form').classList.add('d-none');
+  });
+  dfEditor.on('nodeRemoved', () => {
+    selectedDfNodeId = null;
+    document.getElementById('ve-config-placeholder').classList.remove('d-none');
+    document.getElementById('ve-config-form').classList.add('d-none');
+  });
+
+  buildPalette();
+
+  // Reset config panel
+  document.getElementById('ve-config-placeholder').classList.remove('d-none');
+  document.getElementById('ve-config-form').classList.add('d-none');
+}
+
+// ── Palette ──────────────────────────────────────────────────────────────────
+function buildPalette() {
+  const palette = document.getElementById('ve-palette');
+  const groups = {};
+  Object.entries(NODE_META).forEach(([type, {icon, group}]) => {
+    (groups[group] = groups[group] || []).push({type, icon});
+  });
+  palette.innerHTML = Object.entries(groups).map(([group, items]) => `
+    <div class="ve-palette-label">${group}</div>
+    ${items.map(({type, icon}) => `
+      <div class="ve-palette-item node-${type}"
+           draggable="true"
+           ondragstart="event.dataTransfer.setData('nodeType','${type}')">
+        <span style="font-size:.9rem">${icon}</span>
+        <span>${type}</span>
+      </div>`).join('')}
+  `).join('');
+}
+
+// ── Drop ─────────────────────────────────────────────────────────────────────
+function veDrop(event) {
+  event.preventDefault();
+  const type = event.dataTransfer.getData('nodeType');
+  if (!type || !dfEditor) return;
+  // Transform client coordinates to Drawflow canvas coordinates
+  const pos_x = event.clientX
+    * (dfEditor.precanvas.clientWidth / (dfEditor.precanvas.clientWidth * dfEditor.zoom))
+    - (dfEditor.precanvas.getBoundingClientRect().x
+       * (dfEditor.precanvas.clientWidth / (dfEditor.precanvas.clientWidth * dfEditor.zoom)));
+  const pos_y = event.clientY
+    * (dfEditor.precanvas.clientHeight / (dfEditor.precanvas.clientHeight * dfEditor.zoom))
+    - (dfEditor.precanvas.getBoundingClientRect().y
+       * (dfEditor.precanvas.clientHeight / (dfEditor.precanvas.clientHeight * dfEditor.zoom)));
+  addDfNode(type, pos_x, pos_y, null, null, null);
+}
+
+// ── Add Node ─────────────────────────────────────────────────────────────────
+function addDfNode(type, x, y, nodeId, config, conditions) {
+  const meta = NODE_META[type] || {icon:'⬜'};
+  nodeId = nodeId || autoNodeId(type);
+  config = config || JSON.parse(JSON.stringify(NODE_DEFAULTS[type] || {}));
+  conditions = conditions || {};
+  const numIn = 1;
+  const numOut = type === '__END__' ? 0 : 1;
+  const html = `<div class="df-node-body">
+    <div class="df-node-id">${escHtml(nodeId)}</div>
+    <div class="df-node-type">${meta.icon} ${type}</div>
+  </div>`;
+  return dfEditor.addNode(type, numIn, numOut, x, y, 'node-' + type,
+    { nodeId, nodeType: type, config, conditions }, html);
+}
+
+let _nodeSeq = 0;
+function autoNodeId(type) {
+  const base = type.toLowerCase().replace(/_/g, '-');
+  return base + '-' + (++_nodeSeq);
+}
+
+// ── Config Panel ─────────────────────────────────────────────────────────────
+function renderConfigPanel(dfId) {
+  const node = dfEditor.getNodeFromId(dfId);
+  if (!node) return;
+  const { nodeId, nodeType, config, conditions } = node.data;
+  document.getElementById('ve-config-placeholder').classList.add('d-none');
+  document.getElementById('ve-config-form').classList.remove('d-none');
+  document.getElementById('ve-config-type-label').textContent =
+    (NODE_META[nodeType]?.icon || '') + ' ' + nodeType;
+  document.getElementById('ve-node-id').value = nodeId || '';
+  document.getElementById('ve-node-config').value = JSON.stringify(config || {}, null, 2);
+  document.getElementById('ve-node-conditions').value = JSON.stringify(conditions || {}, null, 2);
+}
+
+function applyNodeConfig() {
+  if (!selectedDfNodeId) return;
+  const nodeId = document.getElementById('ve-node-id').value.trim();
+  if (!nodeId) { toast('Node ID is required', 'warning'); return; }
+  let config, conditions;
+  try { config = JSON.parse(document.getElementById('ve-node-config').value || '{}'); }
+  catch(e) { toast('Invalid Config JSON: ' + e.message, 'danger'); return; }
+  try { conditions = JSON.parse(document.getElementById('ve-node-conditions').value || '{}'); }
+  catch(e) { toast('Invalid Conditions JSON: ' + e.message, 'danger'); return; }
+
+  const node = dfEditor.getNodeFromId(selectedDfNodeId);
+  dfEditor.updateNodeDataFromId(selectedDfNodeId, { ...node.data, nodeId, config, conditions });
+
+  // Update the label in the DOM directly
+  const el = document.querySelector(`#node-${selectedDfNodeId} .df-node-id`);
+  if (el) el.textContent = nodeId;
+  toast('Node updated');
+}
+
+function deleteSelectedNode() {
+  if (!selectedDfNodeId) return;
+  dfEditor.removeNodeId('node-' + selectedDfNodeId);
+}
+
+// ── Workflow Definition ↔ Drawflow ────────────────────────────────────────────
+function workflowDefToDf(def) {
+  if (!def || !def.nodes) return;
+  dfEditor.clear();
+  _nodeSeq = 0;
+
+  const posMap = computeNodePositions(def);
+  const dfIdMap = {}; // workflowNodeId → drawflow integer id
+
+  // Add regular nodes
+  def.nodes.forEach(n => {
+    const pos = posMap[n.id] || { x: 80, y: 80 };
+    // Collect conditions from edges where this node is the source
+    const conditions = {};
+    (def.edges || []).forEach(e => {
+      if (e.from === n.id && e.condition) conditions[e.to] = e.condition;
+    });
+    const dfId = addDfNode(n.type, pos.x, pos.y, n.id, n.config || {}, conditions);
+    dfIdMap[n.id] = dfId;
+  });
+
+  // Add __END__ node if referenced
+  const endEdges = (def.edges || []).filter(e => e.to === '__END__');
+  if (endEdges.length > 0) {
+    const maxX = Math.max(80, ...Object.values(posMap).map(p => p.x));
+    const endDfId = addDfNode('__END__', maxX + 220, 80, '__end__', {}, {});
+    dfIdMap['__END__'] = endDfId;
+  }
+
+  // Add connections (after all nodes exist)
+  (def.edges || []).forEach(e => {
+    const from = dfIdMap[e.from];
+    const to   = dfIdMap[e.to];
+    if (from == null || to == null) return;
+    try { dfEditor.addConnection(from, to, 'output_1', 'input_1'); }
+    catch(ex) { console.warn('addConnection failed:', ex); }
+  });
+}
+
+function computeNodePositions(def) {
+  const posMap = {};
+  const visited = new Set();
+  const levelCount = {};
+
+  function visit(id, level) {
+    if (visited.has(id) || id === '__END__') return;
+    visited.add(id);
+    const idx = levelCount[level] = (levelCount[level] ?? 0);
+    levelCount[level]++;
+    posMap[id] = { x: 80 + level * 220, y: 80 + idx * 140 };
+    (def.edges || []).filter(e => e.from === id).forEach(e => visit(e.to, level + 1));
+  }
+
+  if (def.startNodeId) visit(def.startNodeId, 0);
+  (def.nodes || []).forEach(n => { if (!visited.has(n.id)) visit(n.id, 0); });
+  return posMap;
+}
+
+function dfToWorkflowDef() {
+  if (!dfEditor) return null;
+  const raw = dfEditor.export().drawflow.Home.data;
+
+  const nodes = [];
+  const dfIdToNodeId = {};  // dfId(string) → workflow node id
+  const endDfIds = new Set();
+
+  // First pass: collect nodes
+  Object.entries(raw).forEach(([dfId, node]) => {
+    const { nodeId, nodeType, config } = node.data;
+    if (nodeType === '__END__') { endDfIds.add(dfId); return; }
+    dfIdToNodeId[dfId] = nodeId;
+    nodes.push({ id: nodeId, type: nodeType, config: config || {} });
+  });
+
+  // Second pass: build edges
+  const edges = [];
+  Object.entries(raw).forEach(([dfId, node]) => {
+    if (endDfIds.has(dfId)) return;
+    const fromId = dfIdToNodeId[dfId];
+    if (!fromId) return;
+    const conditions = node.data.conditions || {};
+    Object.values(node.outputs || {}).forEach(output => {
+      (output.connections || []).forEach(conn => {
+        const toDfId = String(conn.node);
+        const toNodeId = endDfIds.has(toDfId) ? '__END__' : dfIdToNodeId[toDfId];
+        if (!toNodeId) return;
+        const cond = conditions[toNodeId] || null;
+        edges.push({ from: fromId, to: toNodeId, ...(cond ? { condition: cond } : {}) });
+      });
+    });
+  });
+
+  // Determine start node: the one with no incoming connections
+  const hasIncoming = new Set();
+  Object.entries(raw).forEach(([dfId, node]) => {
+    Object.values(node.inputs || {}).forEach(inp => {
+      (inp.connections || []).forEach(c => hasIncoming.add(String(c.node)));
+    });
+  });
+
+  let startNodeId = nodes[0]?.id || null;
+  for (const [dfId, node] of Object.entries(raw)) {
+    if (!endDfIds.has(dfId) && !hasIncoming.has(dfId)) {
+      startNodeId = dfIdToNodeId[dfId] || startNodeId;
+      break;
+    }
+  }
+
+  return { startNodeId, nodes, edges };
+}
+
+// ── JSON Toggle ───────────────────────────────────────────────────────────────
+function toggleVeJsonView() {
+  veJsonMode = !veJsonMode;
+  const overlay = document.getElementById('ve-json-overlay');
+  const btn = document.getElementById('ve-json-toggle-btn');
+
+  if (veJsonMode) {
+    const def = dfToWorkflowDef();
+    document.getElementById('ve-json-textarea').value = JSON.stringify(def, null, 2);
+    overlay.style.display = 'flex';
+    btn.innerHTML = '<i class="bi bi-diagram-3 me-1"></i>Visual';
+  } else {
+    // Try to sync JSON → Drawflow
+    try {
+      const def = JSON.parse(document.getElementById('ve-json-textarea').value);
+      workflowDefToDf(def);
+    } catch(e) {
+      toast('Invalid JSON — keeping visual state', 'warning');
+    }
+    overlay.style.display = 'none';
+    btn.innerHTML = '<i class="bi bi-code-slash me-1"></i>JSON';
+  }
+}
+
+// ── Save ──────────────────────────────────────────────────────────────────────
+async function saveVisualWorkflow() {
+  let definition;
+  if (veJsonMode) {
+    try { definition = JSON.parse(document.getElementById('ve-json-textarea').value); }
+    catch(e) { toast('Invalid JSON: ' + e.message, 'danger'); return; }
+  } else {
+    definition = dfToWorkflowDef();
+    if (!definition || definition.nodes.length === 0) {
+      toast('Add at least one node to the canvas', 'warning'); return;
+    }
+  }
+
+  const payload = {
+    name: veWorkflow.name,
+    description: veWorkflow.description || '',
+    definition
+  };
+
+  const r = await api('PUT', `/api/v1/workflows/${veWorkflow.id}`, payload);
+  if (!r.ok) { toast('Save failed: ' + (r.data?.detail || ''), 'danger'); return; }
+
+  bootstrap.Modal.getInstance(document.getElementById('visualEditorModal'))?.hide();
+  toast('Workflow saved');
+  await loadWorkflows();
+  await selectWorkflow(r.data.id);
+}
 </script>
 </body>
 </html>

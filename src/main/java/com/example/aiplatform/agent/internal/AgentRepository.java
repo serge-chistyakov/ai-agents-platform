@@ -14,4 +14,7 @@ interface AgentRepository extends JpaRepository<Agent, UUID> {
 
     @EntityGraph(attributePaths = "modelProvider")
     Optional<Agent> findByIdAndTenantId(UUID id, UUID tenantId);
+
+    @EntityGraph(attributePaths = "modelProvider")
+    Optional<Agent> findByNameAndTenantIdAndIsActiveTrue(String name, UUID tenantId);
 }

@@ -1,5 +1,6 @@
 package com.example.aiplatform.workflow.internal.node;
 
+import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.example.aiplatform.chat.api.ChatFacade;
 import com.example.aiplatform.workflow.internal.definition.NodeDefinition;
 import com.example.aiplatform.workflow.internal.definition.NodeType;
@@ -26,14 +27,14 @@ class LlmNodeFactory implements WorkflowNodeFactory {
     public NodeType supports() { return NodeType.LLM; }
 
     @Override
-    public WorkflowNodeAction create(NodeDefinition def, UUID tenantId) {
+    public NodeAction create(NodeDefinition def, UUID tenantId) {
         UUID agentId = UUID.fromString(def.configString("agentId"));
         String promptTemplate = def.configString("promptTemplate",
                 def.configString("inputKey", "${input}"));
         String outputKey = def.configString("outputKey", "response");
 
-        return (state, ctx) -> {
-            String prompt = interpolate(promptTemplate, state);
+        return state -> {
+            String prompt = interpolate(promptTemplate, state.data());
             String response = chatFacade.chat(agentId, prompt, tenantId);
             return Map.of(outputKey, response);
         };

@@ -1,5 +1,6 @@
 package com.example.aiplatform.workflow.internal.node;
 
+import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.example.aiplatform.workflow.internal.definition.NodeDefinition;
 import com.example.aiplatform.workflow.internal.definition.NodeType;
 import org.springframework.stereotype.Component;
@@ -18,12 +19,12 @@ class DelayNodeFactory implements WorkflowNodeFactory {
     public NodeType supports() { return NodeType.DELAY; }
 
     @Override
-    public WorkflowNodeAction create(NodeDefinition def, UUID tenantId) {
+    public NodeAction create(NodeDefinition def, UUID tenantId) {
         long ms = def.config() != null
                 ? ((Number) def.config().getOrDefault("milliseconds", 1000L)).longValue()
                 : 1000L;
 
-        return (state, ctx) -> {
+        return state -> {
             Thread.sleep(ms);
             return Map.of();
         };

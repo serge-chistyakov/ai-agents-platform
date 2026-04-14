@@ -5,6 +5,9 @@ import com.example.aiplatform.agent.api.AgentView;
 import com.example.aiplatform.rag.api.RagFacade;
 import com.example.aiplatform.shared.exception.ApiException;
 import com.example.aiplatform.tools.api.ToolFacade;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import org.slf4j.MDC;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.api.Advisor;
@@ -26,36 +29,63 @@ public class ChatService {
     private final ToolFacade toolFacade;
     private final ChatMemory chatMemory;
     private final ConversationRepository conversationRepository;
+    private final MeterRegistry meterRegistry;
 
     public ChatService(AgentFacade agentFacade,
                        RagFacade ragFacade,
                        ToolFacade toolFacade,
                        ChatMemory chatMemory,
-                       ConversationRepository conversationRepository) {
+                       ConversationRepository conversationRepository,
+                       MeterRegistry meterRegistry) {
         this.agentFacade = agentFacade;
         this.ragFacade = ragFacade;
         this.toolFacade = toolFacade;
         this.chatMemory = chatMemory;
         this.conversationRepository = conversationRepository;
+        this.meterRegistry = meterRegistry;
     }
 
     /** Синхронный ответ LLM. */
     @Transactional
     public ChatResponse chat(ChatRequest request, UUID tenantId) {
         ConversationContext ctx = resolveConversation(request, tenantId);
-        ChatClient client = buildClient(ctx.agentView(), ctx.conversation().getId().toString(), tenantId);
+        String conversationId = ctx.conversation().getId().toString();
+        String modelName = ctx.agentView().modelName() != null ? ctx.agentView().modelName() : "unknown";
 
-        String content = client.prompt()
-                .user(request.message())
-                .call()
-                .content();
+        MDC.put("conversationId", conversationId);
+        Timer.Sample sample = Timer.start(meterRegistry);
+        try {
+            ChatClient client = buildClient(ctx.agentView(), conversationId, tenantId);
 
-        return new ChatResponse(
-                ctx.conversation().getId(),
-                UUID.randomUUID(),
-                content,
-                ctx.agentView().modelName()
-        );
+            org.springframework.ai.chat.model.ChatResponse llmResponse = client.prompt()
+                    .user(request.message())
+                    .call()
+                    .chatResponse();
+
+            recordTokenUsage(llmResponse, modelName);
+
+            return new ChatResponse(
+                    ctx.conversation().getId(),
+                    UUID.randomUUID(),
+                    llmResponse.getResult().getOutput().getText(),
+                    modelName
+            );
+        } finally {
+            sample.stop(Timer.builder("llm.request.duration")
+                    .tag("model", modelName)
+                    .tag("agent_id", ctx.agentView().id().toString())
+                    .register(meterRegistry));
+            MDC.remove("conversationId");
+        }
+    }
+
+    private void recordTokenUsage(org.springframework.ai.chat.model.ChatResponse response, String model) {
+        if (response.getMetadata() == null || response.getMetadata().getUsage() == null) return;
+        var usage = response.getMetadata().getUsage();
+        meterRegistry.counter("llm.tokens.total", "type", "prompt",     "model", model)
+                .increment(usage.getPromptTokens());
+        meterRegistry.counter("llm.tokens.total", "type", "completion", "model", model)
+                .increment(usage.getCompletionTokens());
     }
 
     /** Стриминговый ответ через SSE. */

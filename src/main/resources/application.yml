@@ -88,6 +88,12 @@ management:
     export:
       prometheus:
         enabled: true
+  tracing:
+    sampling:
+      probability: ${OTEL_SAMPLING_PROBABILITY:0.1}   # 10% by default; 1.0 in dev
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318}/v1/traces
 
 app:
   tenant:
@@ -106,5 +112,5 @@ springdoc:
     path: /swagger-ui.html
 
 logging:
-  pattern:
-    console: '{"timestamp":"%d{ISO8601}","level":"%p","logger":"%logger{36}","message":"%msg","tenant":"%X{tenantId}","trace":"%X{traceId}"}%n'
+  # Structured JSON configured in logback-spring.xml (logstash encoder).
+  # MDC fields available in every log line: tenantId, conversationId, traceId, spanId.

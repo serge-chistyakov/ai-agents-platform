@@ -1,233 +1,191 @@
 package com.example.aiplatform.workflow.internal;
 
+import com.alibaba.cloud.ai.graph.CompiledGraph;
+import com.alibaba.cloud.ai.graph.NodeOutput;
+import com.alibaba.cloud.ai.graph.RunnableConfig;
+import com.alibaba.cloud.ai.graph.checkpoint.BaseCheckpointSaver;
 import com.example.aiplatform.shared.exception.ApiException;
-import com.example.aiplatform.tenant.api.TenantContextApi;
-import com.example.aiplatform.workflow.internal.definition.EdgeDefinition;
-import com.example.aiplatform.workflow.internal.definition.NodeDefinition;
-import com.example.aiplatform.workflow.internal.definition.WorkflowDefinition;
-import com.example.aiplatform.workflow.internal.node.*;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.expression.ExpressionParser;
-import org.springframework.expression.spel.standard.SpelExpressionParser;
-import org.springframework.expression.spel.support.StandardEvaluationContext;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
+import reactor.core.scheduler.Schedulers;
 
-import java.time.OffsetDateTime;
-import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Движок выполнения воркфлоу.
- * Итеративно обходит граф, выполняет NodeAction для каждого узла,
- * сохраняет логи и обновляет статус WorkflowExecution.
+ * Оркестратор выполнения воркфлоу на базе Spring AI Alibaba {@link com.alibaba.cloud.ai.graph.StateGraph}.
+ *
+ * <p>Жизненный цикл:
+ * <ol>
+ *   <li>{@link #startExecution} — создаёт запись {@link WorkflowExecution},
+ *       собирает {@link CompiledGraph} через {@link WorkflowGraphBuilder},
+ *       запускает потоковое выполнение на фоновом планировщике.
+ *   <li>Выполнение завершается в одном из трёх статусов:
+ *       {@code COMPLETED} (нормальное завершение), {@code PAUSED} (HUMAN_FEEDBACK interrupt)
+ *       или {@code FAILED} (необработанная ошибка).
+ *   <li>{@link #resumeExecution} — возобновляет PAUSED-выполнение: добавляет {@code humanInput}
+ *       в стейт через {@code RunnableConfig.addStateUpdate} и перезапускает граф с флагом
+ *       {@code resume()}.
+ * </ol>
+ *
+ * <p>Логирование узлов реализуется через {@link NodeLoggingListener}.
+ * Чекпоинты хранятся в {@link BaseCheckpointSaver} (по умолчанию — in-memory {@link com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver}).
  */
 @Service
 public class WorkflowEngine {
 
     private static final Logger log = LoggerFactory.getLogger(WorkflowEngine.class);
-    static final String END = "__END__";
 
     private final WorkflowService workflowService;
     private final WorkflowExecutionService executionService;
-    private final Map<com.example.aiplatform.workflow.internal.definition.NodeType, WorkflowNodeFactory> factories;
-    private final ExpressionParser spelParser = new SpelExpressionParser();
+    private final WorkflowGraphBuilder graphBuilder;
+    private final BaseCheckpointSaver checkpointSaver;
+    private final MeterRegistry meterRegistry;
 
     public WorkflowEngine(WorkflowService workflowService,
                           WorkflowExecutionService executionService,
-                          List<WorkflowNodeFactory> factoryList) {
+                          WorkflowGraphBuilder graphBuilder,
+                          BaseCheckpointSaver checkpointSaver,
+                          MeterRegistry meterRegistry) {
         this.workflowService = workflowService;
         this.executionService = executionService;
-        this.factories = factoryList.stream()
-                .collect(Collectors.toMap(WorkflowNodeFactory::supports, f -> f));
+        this.graphBuilder = graphBuilder;
+        this.checkpointSaver = checkpointSaver;
+        this.meterRegistry = meterRegistry;
     }
 
+    // ── Public API ─────────────────────────────────────────────────────────────
+
     /**
-     * Создаёт запись WorkflowExecution и запускает асинхронное выполнение.
+     * Создаёт запись выполнения и запускает граф асинхронно.
      *
-     * @return созданный WorkflowExecution (статус RUNNING)
+     * @return {@link WorkflowExecution} со статусом {@code RUNNING}
      */
-    public WorkflowExecution startExecution(UUID workflowId, Map<String, Object> input, UUID tenantId) {
-        workflowService.getWorkflow(workflowId, tenantId); // проверка доступа
+    public WorkflowExecution startExecution(UUID workflowId,
+                                             Map<String, Object> input,
+                                             UUID tenantId) {
+        workflowService.getWorkflow(workflowId, tenantId); // проверка прав доступа
         WorkflowExecution execution = executionService.createExecution(workflowId, tenantId, input);
-        log.info("Starting workflow execution {} for workflow {} tenant {}", execution.getId(), workflowId, tenantId);
-        runAsync(execution.getId(), workflowId, new HashMap<>(input), tenantId);
+        log.info("Starting execution {} for workflow {} (tenant {})",
+                execution.getId(), workflowId, tenantId);
+
+        runGraphAsync(execution, input, false, tenantId);
         return execution;
     }
 
     /**
-     * Возобновляет PAUSED-выполнение, добавляя humanInput в стейт.
+     * Возобновляет PAUSED-выполнение с ответом пользователя.
      */
-    public WorkflowExecution resumeExecution(UUID executionId, String humanInput, UUID tenantId) {
+    public WorkflowExecution resumeExecution(UUID executionId,
+                                              String humanInput,
+                                              UUID tenantId) {
         WorkflowExecution execution = executionService.getExecution(executionId, tenantId);
         if (execution.getStatus() != ExecutionStatus.PAUSED) {
             throw ApiException.conflict(
-                    "Execution " + executionId + " is not paused, current status: " + execution.getStatus());
+                    "Execution " + executionId + " is not paused, current status: "
+                            + execution.getStatus());
         }
-
-        Map<String, Object> state = execution.getStateSnapshot() != null
-                ? new HashMap<>(execution.getStateSnapshot())
-                : new HashMap<>();
-        if (humanInput != null) {
-            state.put("humanInput", humanInput);
-        }
-
-        String pausedAtNode = execution.getPausedAtNode();
         executionService.resumeExecution(executionId);
 
-        log.info("Resuming execution {} from node {}", executionId, pausedAtNode);
-        runAsyncFromNode(executionId, execution.getWorkflowId(), state, tenantId, pausedAtNode, true);
+        Map<String, Object> stateUpdate = humanInput != null
+                ? Map.of("humanInput", humanInput)
+                : Map.of();
+
+        log.info("Resuming execution {} with humanInput present={}", executionId, humanInput != null);
+        runGraphAsync(execution, stateUpdate, true, tenantId);
         return executionService.getExecution(executionId, tenantId);
     }
 
-    @Async("workflowExecutor")
-    protected CompletableFuture<Void> runAsync(UUID executionId, UUID workflowId,
-                                                Map<String, Object> state, UUID tenantId) {
-        TenantContextApi.setCurrentTenant(tenantId.toString());
+    // ── Internal ───────────────────────────────────────────────────────────────
+
+    private void runGraphAsync(WorkflowExecution execution,
+                                Map<String, Object> input,
+                                boolean resume,
+                                UUID tenantId) {
+        Workflow workflow;
         try {
-            Workflow workflow = workflowService.getWorkflow(workflowId, tenantId);
-            executeGraph(executionId, workflow.getDefinition(), state, tenantId,
-                    workflow.getDefinition().startNodeId(), false);
+            workflow = workflowService.getWorkflow(execution.getWorkflowId(), tenantId);
         } catch (Exception e) {
-            log.error("Unexpected error in workflow execution {}", executionId, e);
-            executionService.markFailed(executionId, "Unexpected error: " + e.getMessage());
-        } finally {
-            TenantContextApi.clear();
+            log.error("Failed to load workflow for execution {}", execution.getId(), e);
+            executionService.markFailed(execution.getId(), e.getMessage());
+            return;
         }
-        return CompletableFuture.completedFuture(null);
+
+        NodeLoggingListener listener = new NodeLoggingListener(
+                execution.getId(), workflow.getDefinition(), executionService);
+
+        CompiledGraph graph;
+        try {
+            graph = graphBuilder.build(workflow.getDefinition(), tenantId, listener, checkpointSaver);
+        } catch (Exception e) {
+            log.error("Failed to build graph for execution {}", execution.getId(), e);
+            executionService.markFailed(execution.getId(), "Graph build error: " + e.getMessage());
+            return;
+        }
+
+        RunnableConfig config = resume
+                ? RunnableConfig.builder()
+                        .threadId(execution.getId().toString())
+                        .addStateUpdate(input)
+                        .resume()
+                        .build()
+                : RunnableConfig.builder()
+                        .threadId(execution.getId().toString())
+                        .build();
+
+        UUID executionId = execution.getId();
+        AtomicReference<NodeOutput> lastOutput = new AtomicReference<>();
+        long startNanos = System.nanoTime();
+
+        graph.stream(resume ? Map.of() : input, config)
+                .subscribeOn(Schedulers.boundedElastic())
+                .doOnNext(lastOutput::set)
+                .subscribe(
+                        output -> log.trace("Node emitted: {} (execution {})", output.node(), executionId),
+                        error -> {
+                            recordExecutionDuration(startNanos, "failed");
+                            log.error("Execution {} failed", executionId, error);
+                            executionService.markFailed(executionId, error.getMessage());
+                        },
+                        () -> {
+                            String status = resolveCompletionStatus(lastOutput.get());
+                            recordExecutionDuration(startNanos, status);
+                            handleStreamComplete(executionId, lastOutput.get());
+                        }
+                );
     }
 
-    @Async("workflowExecutor")
-    protected CompletableFuture<Void> runAsyncFromNode(UUID executionId, UUID workflowId,
-                                                        Map<String, Object> state, UUID tenantId,
-                                                        String pausedNode, boolean skipPausedNode) {
-        TenantContextApi.setCurrentTenant(tenantId.toString());
-        try {
-            Workflow workflow = workflowService.getWorkflow(workflowId, tenantId);
-            WorkflowDefinition def = workflow.getDefinition();
-
-            // Если skipPausedNode=true — начинаем с узла ПОСЛЕ паузы
-            String startNode = skipPausedNode ? resolveNextNode(pausedNode, state, def) : pausedNode;
-            executeGraph(executionId, def, state, tenantId, startNode, false);
-        } catch (Exception e) {
-            log.error("Unexpected error resuming workflow execution {}", executionId, e);
-            executionService.markFailed(executionId, "Unexpected error: " + e.getMessage());
-        } finally {
-            TenantContextApi.clear();
-        }
-        return CompletableFuture.completedFuture(null);
+    private void recordExecutionDuration(long startNanos, String status) {
+        meterRegistry.timer("workflow.execution.duration", "status", status)
+                .record(System.nanoTime() - startNanos, TimeUnit.NANOSECONDS);
     }
 
-    private void executeGraph(UUID executionId, WorkflowDefinition def,
-                               Map<String, Object> state, UUID tenantId,
-                               String startNode, boolean skipFirst) {
-        String currentNodeId = startNode;
-
-        while (currentNodeId != null && !END.equals(currentNodeId)) {
-            NodeDefinition nodeDef = def.findNode(currentNodeId);
-            if (nodeDef == null) {
-                executionService.markFailed(executionId, "Node not found: " + currentNodeId);
-                return;
-            }
-
-            WorkflowNodeLog nodeLog = new WorkflowNodeLog(executionId, currentNodeId, nodeDef.type().name());
-            nodeLog.setInputState(Collections.unmodifiableMap(new HashMap<>(state)));
-            nodeLog = executionService.saveNodeLog(nodeLog);
-
-            long startMs = System.currentTimeMillis();
-
-            try {
-                WorkflowNodeFactory factory = factories.get(nodeDef.type());
-                if (factory == null) {
-                    throw new IllegalStateException("No factory for node type: " + nodeDef.type());
-                }
-
-                WorkflowNodeAction action = factory.create(nodeDef, tenantId);
-                NodeExecutionContext ctx = new NodeExecutionContext(executionId, currentNodeId, tenantId);
-                Map<String, Object> delta = action.execute(state, ctx);
-
-                if (delta != null) {
-                    state.putAll(delta);
-                }
-
-                long durationMs = System.currentTimeMillis() - startMs;
-                nodeLog.setStatus(NodeLogStatus.COMPLETED);
-                nodeLog.setOutputState(Collections.unmodifiableMap(new HashMap<>(state)));
-                nodeLog.setCompletedAt(OffsetDateTime.now());
-                nodeLog.setDurationMs(durationMs);
-                executionService.saveNodeLog(nodeLog);
-
-                log.debug("Node {} [{}] completed in {}ms", currentNodeId, nodeDef.type(), durationMs);
-
-            } catch (HumanFeedbackException hfe) {
-                long durationMs = System.currentTimeMillis() - startMs;
-                nodeLog.setStatus(NodeLogStatus.COMPLETED);
-                nodeLog.setOutputState(Map.of("paused", true));
-                nodeLog.setCompletedAt(OffsetDateTime.now());
-                nodeLog.setDurationMs(durationMs);
-                executionService.saveNodeLog(nodeLog);
-
-                executionService.markPaused(executionId, currentNodeId, state);
-                log.info("Workflow execution {} paused at node {}", executionId, currentNodeId);
-                return;
-
-            } catch (Exception e) {
-                long durationMs = System.currentTimeMillis() - startMs;
-                nodeLog.setStatus(NodeLogStatus.FAILED);
-                nodeLog.setErrorMessage(e.getMessage());
-                nodeLog.setCompletedAt(OffsetDateTime.now());
-                nodeLog.setDurationMs(durationMs);
-                executionService.saveNodeLog(nodeLog);
-
-                executionService.markFailed(executionId,
-                        "Node [" + currentNodeId + "] failed: " + e.getMessage());
-                log.error("Workflow execution {} failed at node {}", executionId, currentNodeId, e);
-                return;
-            }
-
-            currentNodeId = resolveNextNode(currentNodeId, state, def);
-        }
-
-        executionService.markCompleted(executionId, Collections.unmodifiableMap(state));
-        log.info("Workflow execution {} completed", executionId);
+    private String resolveCompletionStatus(NodeOutput last) {
+        if (last == null || last.isEND()) return "completed";
+        return "paused";
     }
 
     /**
-     * Определяет следующий узел по рёбрам.
-     * Приоритет: conditional (первое совпавшее) → unconditional → __END__.
+     * Вызывается когда Flux завершился (нет ошибки).
+     * Если последний узел — END → выполнение завершено нормально.
+     * Иначе → выполнение прервано (HUMAN_FEEDBACK).
      */
-    private String resolveNextNode(String fromNodeId, Map<String, Object> state, WorkflowDefinition def) {
-        List<EdgeDefinition> edges = def.edgesFrom(fromNodeId);
-        if (edges.isEmpty()) return END;
-
-        // Сначала conditional
-        for (EdgeDefinition edge : edges) {
-            if (edge.isConditional() && evaluateCondition(edge.condition(), state)) {
-                return edge.to();
-            }
-        }
-
-        // Потом безусловные
-        for (EdgeDefinition edge : edges) {
-            if (!edge.isConditional()) {
-                return edge.to();
-            }
-        }
-
-        return END;
-    }
-
-    private boolean evaluateCondition(String condition, Map<String, Object> state) {
-        try {
-            StandardEvaluationContext ctx = new StandardEvaluationContext();
-            ctx.setVariable("state", state);
-            Boolean result = spelParser.parseExpression(condition).getValue(ctx, Boolean.class);
-            return Boolean.TRUE.equals(result);
-        } catch (Exception e) {
-            log.warn("Failed to evaluate edge condition '{}': {}", condition, e.getMessage());
-            return false;
+    private void handleStreamComplete(UUID executionId, NodeOutput last) {
+        if (last == null) {
+            // Пустой граф — нет узлов
+            executionService.markCompleted(executionId, Map.of());
+            log.info("Execution {} completed (empty graph)", executionId);
+        } else if (last.isEND()) {
+            executionService.markCompleted(executionId, last.state().data());
+            log.info("Execution {} completed", executionId);
+        } else {
+            // Граф прерван (interruptsAfter на HUMAN_FEEDBACK)
+            executionService.markPaused(executionId, last.node(), last.state().data());
+            log.info("Execution {} paused at node '{}'", executionId, last.node());
         }
     }
 }

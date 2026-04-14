@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <springProperty scope="context" name="appName"
+                    source="spring.application.name" defaultValue="ai-agents-platform"/>
+
+    <!-- ── Non-test profiles: structured JSON via logstash encoder ─────────── -->
+    <springProfile name="!test">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+                <customFields>{"app":"${appName}"}</customFields>
+                <!-- MDC fields propagated automatically; traceId/spanId come from
+                     micrometer-tracing-bridge-otel via MDC population. -->
+            </encoder>
+        </appender>
+
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+        <logger name="com.example.aiplatform"        level="INFO"/>
+        <logger name="org.springframework.ai"         level="WARN"/>
+        <logger name="org.flywaydb"                   level="WARN"/>
+        <logger name="org.springframework.kafka"      level="WARN"/>
+        <logger name="org.hibernate"                  level="WARN"/>
+    </springProfile>
+
+    <!-- ── dev profile: same JSON but with DEBUG for our classes ─────────── -->
+    <springProfile name="dev">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+                <customFields>{"app":"${appName}"}</customFields>
+            </encoder>
+        </appender>
+
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+        <logger name="com.example.aiplatform"   level="DEBUG"/>
+        <logger name="org.springframework.ai"    level="DEBUG"/>
+        <logger name="org.flywaydb"              level="INFO"/>
+        <logger name="org.hibernate.SQL"         level="DEBUG"/>
+    </springProfile>
+
+    <!-- ── test profile: plain text, readable in CI logs ────────────────── -->
+    <springProfile name="test">
+        <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+            </encoder>
+        </appender>
+
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+        <logger name="com.example.aiplatform" level="DEBUG"/>
+        <logger name="org.flywaydb"           level="INFO"/>
+    </springProfile>
+</configuration>

@@ -1,5 +1,6 @@
 package com.example.aiplatform.workflow.internal.node;
 
+import com.alibaba.cloud.ai.graph.action.NodeAction;
 import com.example.aiplatform.workflow.internal.definition.NodeDefinition;
 import com.example.aiplatform.workflow.internal.definition.NodeType;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -12,7 +13,6 @@ import java.util.UUID;
 /**
  * Публикует сообщение в Kafka-топик.
  * Конфигурация: topic, keyTemplate (${key} substitution), valueTemplate.
- * valueTemplate может быть JSON-строкой с плейсхолдерами или именем ключа стейта.
  */
 @Component
 class KafkaPublishNodeFactory implements WorkflowNodeFactory {
@@ -30,23 +30,25 @@ class KafkaPublishNodeFactory implements WorkflowNodeFactory {
     public NodeType supports() { return NodeType.KAFKA_PUBLISH; }
 
     @Override
-    public WorkflowNodeAction create(NodeDefinition def, UUID tenantId) {
+    public NodeAction create(NodeDefinition def, UUID tenantId) {
         String topic = def.configString("topic");
         String keyTemplate = def.configString("keyTemplate");
         String valueTemplate = def.configString("valueTemplate");
-        String valueKey = def.configString("valueKey");  // альтернатива: взять значение из стейта
+        String valueKey = def.configString("valueKey");
 
-        return (state, ctx) -> {
-            String key = keyTemplate != null ? interpolate(keyTemplate, state)
-                    : ctx.executionId().toString();
+        return state -> {
+            Map<String, Object> data = state.data();
+            String key = keyTemplate != null
+                    ? interpolate(keyTemplate, data)
+                    : UUID.randomUUID().toString();
 
             Object value;
             if (valueKey != null) {
-                value = state.get(valueKey);
+                value = data.get(valueKey);
             } else if (valueTemplate != null) {
-                value = interpolate(valueTemplate, state);
+                value = interpolate(valueTemplate, data);
             } else {
-                value = objectMapper.writeValueAsString(state);
+                value = objectMapper.writeValueAsString(data);
             }
 
             kafkaTemplate.send(topic, key, value);

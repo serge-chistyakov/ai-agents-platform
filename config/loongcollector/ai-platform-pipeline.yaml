@@ -1,0 +1,14 @@
+enable: true
+inputs:
+  - Type: service_otlp
+    Address: "0.0.0.0"
+    GRPCPort: 4317
+    HTTPPort: 4318
+    OriginalPath: true
+flushers:
+  - Type: flusher_elasticsearch
+    Addresses:
+      - http://elasticsearch:9200
+    Index: ai-platform-traces
+    FlusherConfig:
+      IndexType: trace

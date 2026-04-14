@@ -23,6 +23,14 @@ app:
   mcp:
     servers: []  # добавьте MCP-серверы для локальной разработки при необходимости
 
+management:
+  tracing:
+    sampling:
+      probability: 1.0   # 100% sampling in dev
+  otlp:
+    tracing:
+      endpoint: http://localhost:4318/v1/traces
+
 logging:
   level:
     com.example.aiplatform: DEBUG

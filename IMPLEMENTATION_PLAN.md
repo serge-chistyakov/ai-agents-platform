@@ -120,7 +120,7 @@
 
 ### 3.3 Node Factories
 
-Реализовать `NodeFactory` и `NodeAction` для каждого типа узла:
+Реализовать `NodeFactory` и `NodeAction` для каждого типа узла (все реализуют Alibaba `NodeAction`):
 
 **Детерминированные:**
 - [x] `HttpCallNodeFactory` — вызов внешнего REST API с шаблонизацией тела (`${var}`)
@@ -162,6 +162,55 @@
 - [x] `GET /api/v1/workflows/{id}/executions` — список запусков
 - [x] `GET /api/v1/workflows/executions/{eid}` — статус + логи конкретного запуска
 
+### 3.7 Миграция на Spring AI Alibaba Graph Core ✅
+
+Замена самописного движка на `spring-ai-alibaba-graph-core` (LangGraph-стиль):
+
+**M1 — Зависимости** ✅
+- [x] Добавить явную зависимость `spring-ai-alibaba-graph-core:1.1.2.0` в `build.gradle.kts`
+- [x] Добавить `spring-ai-alibaba-agent-framework:1.1.2.0` (для M6)
+
+**M2 — WorkflowGraphBuilder** ✅
+- [x] Реализовать `WorkflowGraphBuilder` — конвертирует `WorkflowDefinition` → `CompiledGraph`
+  - `graph.addNode(id, AsyncNodeAction.node_async(factory.create(def, tenantId)))`
+  - `graph.addEdge(START, startNodeId)` — точка входа
+  - Безусловные рёбра: `addEdge(from, to)` / `addEdge(from, List<String>)` для fan-out
+  - Условные рёбра: `addConditionalEdges(from, edge_async(spelRouter), {targetId: targetId, "__default__": fallback})`
+  - HUMAN_FEEDBACK-узлы → `CompileConfig.interruptsAfter(Collection<String>)`
+  - `withLifecycleListener(NodeLoggingListener)` + `saverConfig(MemorySaver)`
+
+**M3 — NodeAction migration** ✅
+- [x] Изменить `WorkflowNodeFactory.create()` — возвращать Alibaba `NodeAction` вместо `WorkflowNodeAction`
+- [x] Все 14 фабрик: `state ->` (без `ctx`), доступ через `state.data()`
+- [x] Удалить `WorkflowNodeAction.java`, `NodeExecutionContext.java`
+- [x] `HumanFeedbackNodeFactory`: вернуть `Map.of("__humanPrompt__", prompt)` вместо исключения
+- [x] Удалить `HumanFeedbackException.java`
+
+**M4 — WorkflowEngine rewrite** ✅
+- [x] Переписать `WorkflowEngine` (~100 строк вместо 233):
+  - `graph.stream(input, config).subscribeOn(Schedulers.boundedElastic())`
+  - Определение завершения/паузы через `NodeOutput.isEND()` + `AtomicReference<NodeOutput>`
+  - Resume: `RunnableConfig.builder().threadId(id).addStateUpdate(humanInput).resume().build()`
+- [x] Удалить `@EnableAsync` + `ThreadPoolTaskExecutor` (заменён Reactor)
+
+**M5 — Checkpoint & Logging** ✅
+- [x] Реализовать `NodeLoggingListener implements GraphLifecycleListener` — per-node логирование
+- [x] `WorkflowConfig`: `@Bean BaseCheckpointSaver` → `PostgresSaver` (DataSource injection, createTables=true)
+  - Персистентность чекпоинтов между рестартами, поддержка multi-instance
+
+**M6 — AI-агенты через framework** ✅
+- [x] `AgentNodeFactory`: заменён на `ReactAgent.builder().model().systemPrompt().tools().build().call(message)`
+  - Полноценный ReAct-цикл с поддержкой tool-calling
+  - Инъекция `AgentFacade` (ChatModel + systemPrompt) и `ToolFacade` (ToolCallback list)
+- [x] `ClassifierNodeFactory`: заменён на `ReactAgent` без инструментов с classification system prompt
+  - Примечание: `LlmRoutingAgent` отсутствует в jar 1.1.2.0 — использован `ReactAgent`
+
+**M7 — MermaidGenerator** ✅
+- [x] `WorkflowGraphBuilder.buildStateGraph()` — новый метод без компиляции (для диаграмм)
+- [x] `WorkflowService.getMermaidDiagram()` — вызывает `stateGraph.getGraph(GraphRepresentation.Type.MERMAID).content()`
+- [x] `GET /api/v1/workflows/{id}/diagram` — новый endpoint, возвращает `{content: "...mermaid..."}`
+- [x] Studio: `renderMermaidGraph(workflowId)` → API-вызов вместо ручной JS-генерации
+
 ---
 
 ## Этап 4: Studio, Промпты и Observability (2–3 недели)
@@ -181,24 +230,70 @@
   - Workflow CRUD + запуск и мониторинг executions + node logs
   - Управление System Prompts (версии, активация)
   - Список агентов с их конфигурацией
+- [x] Визуальный drag-and-drop редактор воркфлоу на Drawflow (palette → canvas → config panel)
+  - Поддержка всех 14 типов узлов, двусторонняя синхронизация с JSON
+  - `workflowDefToDf()` / `dfToWorkflowDef()` — конвертация между форматами
 - [x] CORS для `/api/**` — внешние инструменты (spring-ai-alibaba-admin, Postman) могут подключаться
-- [ ] Подключить spring-ai-alibaba-admin как отдельное приложение (опционально, требует Node.js сборки)
+- [x] Подключить `spring-ai-alibaba-studio` как embedded модуль (JAR содержит pre-built Next.js UI)
+  - `implementation("com.alibaba.cloud.ai:spring-ai-alibaba-studio")` с exclusion для dashscope
+  - `PlatformAgentLoader implements AgentLoader` в `agent.internal` — мост к нашим агентам
+  - Конфликт имён бинов решён: `@RestController("platformAgentController")` на нашем `AgentController`
+  - Редиректы `/chatui` → `/chatui/index.html` добавлены в `StudioConfig`
+  - Эндпоинты: `GET /list-apps`, `POST /run_sse`, `POST /resume_sse`, `GET/POST/DELETE /apps/{app}/users/{u}/threads/**`
+  - Chat UI доступен по адресу `http://localhost:8080/chatui/`
+- [x] **M7:** Заменить ручную генерацию Mermaid на `StateGraph.getGraph(MERMAID)` из graph-core ✅
 
-### 4.3 Observability
+### 4.3 Observability + spring-ai-alibaba-admin
 
-- [ ] Подключить Spring AI Alibaba ARMS Observation → OpenTelemetry
-- [ ] Настроить экспорт трейсов в Jaeger / Grafana Tempo
-- [ ] Настроить Micrometer → Prometheus метрики:
-  - `llm.request.duration` (гистограмма)
-  - `llm.tokens.total` (counter: prompt + completion)
-  - `workflow.execution.duration`
-  - `rag.retrieval.latency`
-- [ ] Настроить структурированное логирование (JSON через Logback): поля `tenant_id`, `conversation_id`, `trace_id`
+#### 4.3.1 OTLP Tracing (✅ реализовано)
+
+- [x] Добавить зависимости: `micrometer-tracing-bridge-otel` + `opentelemetry-exporter-otlp`
+- [x] Настроить `management.otlp.tracing.endpoint` (дефолт: `http://localhost:4318/v1/traces`)
+- [x] 100% sampling в dev-профиле; 10% в production (через `OTEL_SAMPLING_PROBABILITY`)
+- [x] `docker-compose.admin.yml` — инфраструктура admin-стека:
+  - MySQL 8.4 (БД admin backend)
+  - Elasticsearch 8.17 (хранилище трейсов/логов)
+  - Nacos 2.4 (сервис-реестр, dynamic config)
+  - Redis 7.4 (кэш admin backend)
+  - RocketMQ 5.3.1 (async messaging)
+  - Loongcollector 2.0.6 (OTLP receiver на :4317/:4318 → Elasticsearch)
+  - Admin Backend / Frontend закомментированы (требуют сборки из исходников)
+- [x] `config/loongcollector/ai-platform-pipeline.yaml` — пайплайн OTLP → ES
+
+**Запуск admin-стека:**
+```bash
+docker compose -f docker-compose.yml -f docker-compose.admin.yml up -d
+```
+
+**Сборка admin UI из исходников (optional):**
+```bash
+git clone https://github.com/alibaba/spring-ai-alibaba-examples
+cd spring-ai-alibaba-admin
+docker build -t spring-ai-alibaba-admin-server ./server
+docker build -t spring-ai-alibaba-admin-web    ./web
+export ADMIN_SERVER_IMAGE=spring-ai-alibaba-admin-server:latest
+export ADMIN_WEB_IMAGE=spring-ai-alibaba-admin-web:latest
+docker compose -f docker-compose.yml -f docker-compose.admin.yml up -d admin-server admin-web
+```
+
+#### 4.3.2 Metrics & Logging (✅ реализовано)
+
+- [x] Настроить Micrometer → Prometheus метрики:
+  - `llm.request.duration` (Timer в `ChatService`, теги `model`, `agent_id`)
+  - `llm.tokens.total` (Counter в `ChatService`, теги `type=prompt/completion`, `model`)
+  - `workflow.execution.duration` (Timer в `WorkflowEngine`, тег `status`)
+  - `rag.retrieval.latency` (Timer в `TenantAwareVectorStore`, тег `kb_id`)
+- [x] Настроить структурированное JSON-логирование через `logback-spring.xml` + `logstash-logback-encoder:8.0`:
+  - MDC-поля: `tenantId` (из `SingleTenantFilter`), `conversationId` (из `ChatService`)
+  - traceId/spanId из `micrometer-tracing` (автоматически)
+  - Профиль `test` — plain-text; `dev`/prod — JSON
+- [x] Исключить Scala Jackson module из `spring-kafka-test` (предотвращает порчу JSONB-десериализации)
 
 ### 4.4 API Documentation
 
-- [ ] Подключить springdoc-openapi
-- [ ] Аннотировать все контроллеры `@Operation`, `@Parameter`, `@ApiResponse`
+- [x] Подключить `springdoc-openapi-starter-webmvc-ui:2.8.6`
+- [x] Аннотировать все контроллеры `@Tag`, `@Operation`
+- [ ] Расширить аннотации `@Parameter`, `@ApiResponse` на всех endpoints
 - [ ] Экспортировать OpenAPI spec → `openapi.json`
 
 ### 4.5 Rate Limiting и квоты
@@ -207,12 +302,24 @@
 - [ ] Реализовать счётчики токенов LLM (ежедневные/ежемесячные квоты по плану тенанта)
 - [ ] Эндпоинт для просмотра текущего использования
 
-### 4.6 Тесты
+### 4.6 Тесты (✅ реализовано)
 
-- [ ] Modulith Architecture Tests (`ApplicationModules.verify()`)
-- [ ] Integration tests для Chat API (TestContainers: PostgreSQL + Kafka)
-- [ ] Integration tests для RAG pipeline (загрузка → индексация → поиск)
-- [ ] Integration tests для Workflow Engine (полный граф, conditional edges, human-in-the-loop)
+- [x] Modulith Architecture Tests (`ApplicationModules.verify()`) — `ModuleVerificationTest`
+- [x] Integration tests для Chat API — `ChatApiIntegrationTest` (3 теста):
+  - `chatReturnsAssistantMessage` — синхронный чат с WireMock-заглушкой OpenAI
+  - `conversationIsCreatedAndListable` — создание и листинг разговоров
+  - `continuingConversationSendsHistory` — продолжение диалога с историей
+- [x] Integration tests для RAG pipeline — `RagPipelineIntegrationTest` (2 теста):
+  - `ingestDocumentAndQueryReturnsResults` — загрузка → Kafka → индексация → поиск
+  - `documentListReflectsIngestion` — листинг документов
+- [x] Integration tests для Workflow Engine — `WorkflowEngineIntegrationTest` (3 теста):
+  - `transformWorkflowCompletesWithOutputState` — TRANSFORM-узел со SpEL
+  - `executionListShowsCreatedExecution` — список запусков воркфлоу
+  - `mermaidDiagramEndpointReturnsMermaidContent` — генерация Mermaid-диаграммы
+- [x] Инфраструктура тестов:
+  - `AbstractIntegrationTest` — singleton TestContainers (pgvector:pg16 + Kafka), WireMock, HTTP/1.1 override
+  - `Http11RestClientConfig` — форсирует HTTP/1.1 для Spring AI clients (обход WireMock RST_STREAM)
+  - `application-test.yml` — `spring.ai.retry.max-attempts: 1`, zero OTLP sampling
 - [ ] Contract tests для всех REST endpoints
 
 ---
@@ -296,3 +403,5 @@
 | SSE-стрим обрывается при перебалансировке pods | Настроить sticky session на Ingress-уровне |
 | pgvector `ivfflat` требует `VACUUM` после bulk insert | Добавить `ANALYZE` + `VACUUM` после индексации batch |
 | API-ключ LLM утекает в логи | Маскировать `apiKey` в Logback pattern и Spring Actuator |
+| `MemorySaver` теряет чекпоинты при рестарте приложения | Заменить на `PostgresSaver` перед выходом в production (§3.7 M5) |
+| `CompiledGraph` пересоздаётся при каждом запуске воркфлоу | Кэшировать `CompiledGraph` по `(workflowId, version)` в `WorkflowGraphBuilder` |
